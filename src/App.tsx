@@ -1,0 +1,657 @@
+import { ArrowRight, LocateFixed, Mic, MicOff, RotateCcw, Zap } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ActiveJobPanel } from './components/ActiveJobPanel';
+import { DatasetPanel } from './components/DatasetPanel';
+import { SettingsPanel } from './components/SettingsPanel';
+import { VerdictCard } from './components/VerdictCard';
+import { HUBS } from './data/lowestoft';
+import type {
+  ActiveJob,
+  DatasetEntry,
+  HubKey,
+  LatLon,
+  OfferSnapshot,
+  PeakOverride,
+  ReturnMode,
+  RideSettings,
+  ShiftStats,
+  SpeechTarget,
+  VerdictDisplay,
+} from './types';
+import {
+  evaluateOffer,
+  getNearestHubKey,
+  isPeakTime,
+  parseOfferTranscript,
+  speakText,
+} from './utils/parser';
+import { runApiDiagnostics } from './utils/routing';
+import {
+  loadActiveJob,
+  loadDataset,
+  loadGpsWanted,
+  loadHub,
+  loadSettings,
+  loadShift,
+  saveActiveJob,
+  saveDataset,
+  saveGpsWanted,
+  saveHub,
+  saveSetting,
+  saveShift,
+} from './utils/storage';
+
+interface SpeechRecognitionEventLike {
+  results: {
+    [index: number]: {
+      [index: number]: { transcript: string };
+    };
+  };
+}
+
+interface SpeechRecognitionErrorEventLike {
+  error: string;
+}
+
+interface SpeechRecognitionLike {
+  lang: string;
+  interimResults: boolean;
+  maxAlternatives: number;
+  start: () => void;
+  stop: () => void;
+  abort: () => void;
+  onstart: (() => void) | null;
+  onend: (() => void) | null;
+  onerror: ((e: SpeechRecognitionErrorEventLike) => void) | null;
+  onresult: ((e: SpeechRecognitionEventLike) => void) | null;
+}
+
+type SpeechCtor = new () => SpeechRecognitionLike;
+
+function getSpeechConstructor(): SpeechCtor | null {
+  if (typeof window === 'undefined') return null;
+  const w = window as unknown as {
+    SpeechRecognition?: SpeechCtor;
+    webkitSpeechRecognition?: SpeechCtor;
+  };
+  return w.SpeechRecognition || w.webkitSpeechRecognition || null;
+}
+
+export default function App() {
+  const [settings, setSettings] = useState<RideSettings>(() => loadSettings());
+  const [dataset, setDataset] = useState<DatasetEntry[]>(() => loadDataset());
+  const [shiftStats, setShiftStats] = useState<ShiftStats>(() => loadShift());
+  const [activeJob, setActiveJob] = useState<ActiveJob | null>(() => loadActiveJob());
+  const [selectedHub, setSelectedHub] = useState<HubKey>(() => loadHub());
+  const [gpsWanted, setGpsWanted] = useState<boolean>(() => loadGpsWanted());
+  const [gpsStatus, setGpsStatus] = useState<'off' | 'locating' | 'on' | 'denied'>(() =>
+    loadGpsWanted() ? 'locating' : 'off'
+  );
+  const [userGPS, setUserGPS] = useState<LatLon | null>(null);
+  const [peakOverride, setPeakOverride] = useState<PeakOverride>('auto');
+  const [returnMode, setReturnMode] = useState<ReturnMode>('auto');
+  const [nowTs, setNowTs] = useState<number>(() => Date.now());
+  const [lastOffer, setLastOffer] = useState<OfferSnapshot | null>(null);
+  const [transcript, setTranscript] = useState<string>('');
+  const [listening, setListening] = useState<boolean>(false);
+  const [activeSpeechTarget, setActiveSpeechTarget] = useState<SpeechTarget>('offer');
+  const [manualText, setManualText] = useState<string>(
+    "5.30 McDonald's Kirkley Rise to Cambridge Road"
+  );
+  const [diagText, setDiagText] = useState<string | null>(null);
+  const [diagLoading, setDiagLoading] = useState<boolean>(false);
+
+  const [verdict, setVerdict] = useState<VerdictDisplay>(() => {
+    const initial = loadSettings();
+    return {
+      tone: 'idle',
+      label: 'READY',
+      rate: `£${initial.minHourly.toFixed(2)}+`,
+      reason:
+        'GPS stays remembered & your ride to the shop always counts cleanly in total time.',
+      payText: '—',
+      milesText: '—',
+      timeText: '—',
+      endZoneText: '—',
+      showAccept: false,
+      acceptUrl: '#',
+    };
+  });
+
+  const gpsWatchRef = useRef<number | null>(null);
+  const verdictRef = useRef<HTMLDivElement | null>(null);
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const speechTargetRef = useRef<SpeechTarget>('offer');
+  const userGpsRef = useRef<LatLon | null>(userGPS);
+  const selectedHubRef = useRef<HubKey>(selectedHub);
+  const gpsWantedRef = useRef<boolean>(gpsWanted);
+  const returnModeRef = useRef<ReturnMode>(returnMode);
+  const peakOverrideRef = useRef<PeakOverride>(peakOverride);
+  const settingsRef = useRef<RideSettings>(settings);
+  const activeJobRef = useRef<ActiveJob | null>(activeJob);
+
+  userGpsRef.current = userGPS;
+  selectedHubRef.current = selectedHub;
+  gpsWantedRef.current = gpsWanted;
+  returnModeRef.current = returnMode;
+  peakOverrideRef.current = peakOverride;
+  settingsRef.current = settings;
+  activeJobRef.current = activeJob;
+
+  const isPeak = isPeakTime(peakOverride);
+
+  // Periodic tick for peak indicator and active job timer
+  useEffect(() => {
+    const id = window.setInterval(() => setNowTs(Date.now()), 15000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const stopGpsWatch = useCallback(() => {
+    if (gpsWatchRef.current !== null && navigator.geolocation) {
+      navigator.geolocation.clearWatch(gpsWatchRef.current);
+      gpsWatchRef.current = null;
+    }
+  }, []);
+
+  const startGpsWatch = useCallback(() => {
+    if (!navigator.geolocation) {
+      setGpsStatus('denied');
+      return;
+    }
+    stopGpsWatch();
+    setGpsStatus('locating');
+    gpsWatchRef.current = navigator.geolocation.watchPosition(
+      (pos) => {
+        const coords = { lat: pos.coords.latitude, lon: pos.coords.longitude };
+        setUserGPS(coords);
+        setGpsStatus('on');
+        const nearest = getNearestHubKey(coords);
+        setSelectedHub(nearest);
+        saveHub(nearest);
+      },
+      () => {
+        setGpsStatus('denied');
+      },
+      { enableHighAccuracy: true, maximumAge: 15000 }
+    );
+  }, [stopGpsWatch]);
+
+  useEffect(() => {
+    if (gpsWanted) {
+      startGpsWatch();
+    }
+    return () => stopGpsWatch();
+  }, [gpsWanted, startGpsWatch, stopGpsWatch]);
+
+  const getOneShotGPS = useCallback((): Promise<LatLon | null> => {
+    return new Promise((resolve) => {
+      if (!navigator.geolocation) return resolve(null);
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          const coords = { lat: pos.coords.latitude, lon: pos.coords.longitude };
+          setUserGPS(coords);
+          setGpsStatus('on');
+          resolve(coords);
+        },
+        () => resolve(null),
+        { enableHighAccuracy: true, timeout: 1600, maximumAge: 30000 }
+      );
+    });
+  }, []);
+
+  const handleToggleGps = () => {
+    if (gpsWanted) {
+      stopGpsWatch();
+      setUserGPS(null);
+      setGpsWanted(false);
+      setGpsStatus('off');
+      saveGpsWanted(false);
+    } else {
+      setGpsWanted(true);
+      saveGpsWanted(true);
+    }
+  };
+
+  const handleCyclePeak = () => {
+    setPeakOverride((prev) => (prev === 'auto' ? 'peak' : prev === 'peak' ? 'off' : 'auto'));
+  };
+
+  const handleSelectHub = (hub: HubKey) => {
+    setSelectedHub(hub);
+    saveHub(hub);
+  };
+
+  const handleUpdateSetting = <K extends keyof RideSettings>(key: K, value: RideSettings[K]) => {
+    setSettings((prev) => ({ ...prev, [key]: value }));
+    saveSetting(key, value);
+  };
+
+  const handleVoiceInput = useCallback(
+    async (rawText: string) => {
+      if (speechTargetRef.current === 'customer') {
+        const currentJob = activeJobRef.current;
+        if (currentJob) {
+          const updated: ActiveJob = { ...currentJob, custAddr: rawText };
+          setActiveJob(updated);
+          saveActiveJob(updated);
+        }
+        setTranscript(`Customer address: "${rawText}"`);
+        speakText(`Map ready for ${rawText}.`);
+        return;
+      }
+
+      setTranscript(`Heard: "${rawText}"`);
+      const parsed = parseOfferTranscript(rawText);
+      const currentSettings = settingsRef.current;
+
+      if (!parsed.pay || (!parsed.spokenMiles && !parsed.dropQuery)) {
+        setVerdict({
+          tone: 'idle',
+          label: 'RETRY',
+          rate: `£${currentSettings.minHourly.toFixed(2)}+`,
+          reason: "Say: Pay + Shop + 'to Street' (or miles).",
+          payText: '—',
+          milesText: '—',
+          timeText: '—',
+          endZoneText: '—',
+          showAccept: false,
+          acceptUrl: '#',
+        });
+        setLastOffer(null);
+        speakText('Need pay and either street or miles.');
+        return;
+      }
+
+      setVerdict((prev) => ({
+        ...prev,
+        tone: 'routing',
+        label: 'ROUTING...',
+        showAccept: false,
+      }));
+
+      let pos = userGpsRef.current;
+      if (gpsWantedRef.current && !pos) {
+        pos = await getOneShotGPS();
+      }
+
+      const hubKey = selectedHubRef.current;
+      const fromPos = pos || (hubKey !== 'none' ? HUBS[hubKey] : null);
+      const startSource = pos
+        ? 'Live GPS'
+        : hubKey !== 'none'
+          ? HUBS[hubKey].name
+          : '0 mi Off';
+
+      const result = await evaluateOffer({
+        parsed,
+        peak: isPeakTime(peakOverrideRef.current),
+        fromPos,
+        startSource,
+        returnMode: returnModeRef.current,
+        settings: currentSettings,
+      });
+
+      setVerdict(result.verdict);
+      setLastOffer(result.offer);
+      speakText(result.spoken);
+    },
+    [getOneShotGPS]
+  );
+
+  // Initialize SpeechRecognition once
+  useEffect(() => {
+    const SpeechCtor = getSpeechConstructor();
+    if (!SpeechCtor) return;
+
+    const rec = new SpeechCtor();
+    rec.lang = 'en-GB';
+    rec.interimResults = false;
+    rec.maxAlternatives = 1;
+
+    rec.onstart = () => {
+      setListening(true);
+      setActiveSpeechTarget(speechTargetRef.current);
+    };
+    rec.onend = () => {
+      setListening(false);
+    };
+    rec.onerror = (e) => {
+      setListening(false);
+      if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
+        setTranscript(
+          'Microphone blocked. Allow mic permission in your browser (or open the full app URL outside preview) or use the text test box.'
+        );
+      } else {
+        setTranscript(`Mic error: ${e.error}`);
+      }
+    };
+    rec.onresult = (e) => {
+      const heard = e.results[0]?.[0]?.transcript || '';
+      if (heard) {
+        void handleVoiceInput(heard);
+      }
+    };
+
+    recognitionRef.current = rec;
+    return () => {
+      try {
+        rec.abort();
+      } catch {
+        // Ignore cleanup errors
+      }
+    };
+  }, [handleVoiceInput]);
+
+  const startMic = (target: SpeechTarget) => {
+    speechTargetRef.current = target;
+    setActiveSpeechTarget(target);
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+    const rec = recognitionRef.current;
+    if (!rec) {
+      setTranscript('Voice requires Android Chrome or a browser supporting Web Speech over HTTPS.');
+      return;
+    }
+    try {
+      if (listening) rec.stop();
+      else rec.start();
+    } catch {
+      setListening(false);
+      try {
+        rec.abort();
+      } catch {
+        // Ignore
+      }
+    }
+  };
+
+  const handleRunManualTest = () => {
+    speechTargetRef.current = 'offer';
+    setActiveSpeechTarget('offer');
+    verdictRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    void handleVoiceInput(manualText);
+  };
+
+  const handleAcceptOffer = () => {
+    if (!lastOffer) return;
+    const now = Date.now();
+    const job: ActiveJob = {
+      ...lastOffer,
+      startedAt: now,
+      pickedUpAt: null,
+      custAddr: lastOffer.dropLabel || '',
+    };
+    setActiveJob(job);
+    saveActiveJob(job);
+    if (!shiftStats.start) {
+      const updatedShift: ShiftStats = { ...shiftStats, start: now };
+      setShiftStats(updatedShift);
+      saveShift(updatedShift);
+    }
+    setNowTs(now);
+  };
+
+  const handleGotFood = () => {
+    if (!activeJob) return;
+    const updated: ActiveJob = { ...activeJob, pickedUpAt: Date.now() };
+    setActiveJob(updated);
+    saveActiveJob(updated);
+    speakText('Food collected.');
+  };
+
+  const handleCustAddrChange = (value: string) => {
+    if (!activeJob) return;
+    const updated: ActiveJob = { ...activeJob, custAddr: value };
+    setActiveJob(updated);
+    saveActiveJob(updated);
+  };
+
+  const handleDelivered = () => {
+    if (!activeJob) return;
+    const now = new Date();
+    const nowMs = now.getTime();
+    const startTs = shiftStats.start || nowMs;
+    const updatedShift: ShiftStats = {
+      earned: shiftStats.earned + activeJob.pay,
+      jobs: shiftStats.jobs + 1,
+      start: startTs,
+    };
+    setShiftStats(updatedShift);
+    saveShift(updatedShift);
+
+    const actualTotalMins = Math.max(1, Math.round((nowMs - activeJob.startedAt) / 60000));
+    const actualShopMins = activeJob.pickedUpAt
+      ? Math.max(1, Math.round((activeJob.pickedUpAt - activeJob.startedAt) / 60000))
+      : null;
+    const actualHourly = +((activeJob.pay / actualTotalMins) * 60).toFixed(2);
+
+    const entry: DatasetEntry = {
+      id: nowMs,
+      iso: now.toISOString(),
+      date: now.toISOString().slice(0, 10),
+      year: now.getFullYear(),
+      month: now.toLocaleString('en-GB', { month: 'short' }),
+      day: now.toLocaleString('en-GB', { weekday: 'short' }),
+      hour: now.getHours(),
+      peak: activeJob.isPeak ? 'Peak' : 'Off-Peak',
+      vendor: activeJob.vendorName,
+      pay: +activeJob.pay.toFixed(2),
+      approachMi: activeJob.approachMiles,
+      offerMi: activeJob.offerMiles,
+      returnMi: activeJob.deadhead,
+      totalMi: +(activeJob.approachMiles + activeJob.offerMiles + activeJob.deadhead).toFixed(2),
+      estMins: activeJob.estMins,
+      actualShopMins,
+      actualTotalMins,
+      estHourly: +activeJob.estHourly.toFixed(2),
+      actualHourly,
+      customerArea: (activeJob.custAddr || '').trim(),
+    };
+
+    const nextDataset = [entry, ...dataset];
+    setDataset(nextDataset);
+    saveDataset(nextDataset);
+    speakText(`Delivered and logged. Real rate ${actualHourly.toFixed(2)} an hour.`);
+
+    setActiveJob(null);
+    saveActiveJob(null);
+  };
+
+  const handleCancelJob = () => {
+    setActiveJob(null);
+    saveActiveJob(null);
+  };
+
+  const handleResetShift = () => {
+    const empty: ShiftStats = { earned: 0, jobs: 0, start: null };
+    setShiftStats(empty);
+    saveShift(empty);
+  };
+
+  const handleRunDiagnostics = async () => {
+    setDiagLoading(true);
+    setDiagText('Testing phone APIs...');
+    try {
+      const report = await runApiDiagnostics({
+        hasSpeech: getSpeechConstructor() !== null,
+        userGPS,
+        gpsWanted,
+        selectedHub,
+      });
+      setDiagText(report);
+    } finally {
+      setDiagLoading(false);
+    }
+  };
+
+  const shiftHrs = shiftStats.start ? Math.max((nowTs - shiftStats.start) / 3600000, 0.15) : 0;
+  const shiftRate = shiftHrs > 0 && shiftStats.earned > 0 ? shiftStats.earned / shiftHrs : 0;
+
+  const gpsLabel =
+    gpsStatus === 'on'
+      ? 'GPS: ON'
+      : gpsStatus === 'locating'
+        ? 'Locating...'
+        : gpsStatus === 'denied'
+          ? 'GPS denied'
+          : 'GPS: OFF';
+
+  const peakLabel = `${isPeak ? 'Peak now' : 'Off-peak'}${peakOverride === 'auto' ? '' : ' (M)'}`;
+
+  return (
+    <div className="min-h-screen bg-[#090d16] text-slate-50">
+      <div className="mx-auto w-full max-w-md lg:max-w-5xl px-4 py-3 pb-10 flex flex-col gap-3">
+        <header className="flex items-center justify-between gap-3 py-1">
+          <div className="flex items-center gap-1.5 font-extrabold text-lg tracking-tight whitespace-nowrap shrink-0">
+            <Zap className="w-4 h-4 text-[#22c55e] shrink-0" />
+            <span>RideSense</span>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleToggleGps}
+              className={`min-h-[38px] px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
+                gpsStatus === 'on'
+                  ? 'border-[#38bdf8] bg-[#38bdf8]/15 text-[#bae6fd]'
+                  : 'border-[#23304a] bg-[#121928] text-slate-300'
+              }`}
+            >
+              <LocateFixed className="w-3.5 h-3.5 shrink-0" />
+              <span>{gpsLabel}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleCyclePeak}
+              className={`min-h-[38px] px-3 py-1.5 rounded-xl border text-xs font-bold whitespace-nowrap cursor-pointer transition-colors ${
+                isPeak
+                  ? 'border-[#ef4444] bg-[#ef4444]/15 text-red-200'
+                  : 'border-[#22c55e] bg-[#22c55e]/15 text-emerald-200'
+              }`}
+            >
+              {peakLabel}
+            </button>
+          </div>
+        </header>
+
+        <div className="rounded-xl bg-[#0e1626] border border-[#23304a] px-3.5 py-2.5 flex items-center justify-between gap-3">
+          <div className="text-[13px] font-bold text-slate-200 tabular-nums truncate">
+            Shift:{' '}
+            <strong className="text-[#22c55e]">£{shiftStats.earned.toFixed(2)}</strong>
+            {' · '}
+            {shiftStats.jobs} {shiftStats.jobs === 1 ? 'job' : 'jobs'}
+            {' · '}
+            £{shiftRate.toFixed(2)}/hr
+          </div>
+
+          <button
+            type="button"
+            onClick={handleResetShift}
+            className="min-h-[36px] px-2.5 py-1.5 rounded-lg bg-[#1c273d] border border-[#23304a] text-slate-200 text-xs font-bold flex items-center gap-1 whitespace-nowrap cursor-pointer hover:bg-[#24324d] transition-colors shrink-0"
+          >
+            <RotateCcw className="w-3 h-3 shrink-0" />
+            <span>Reset</span>
+          </button>
+        </div>
+
+        <main className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-start">
+          <div className="lg:col-span-7 flex flex-col gap-3">
+            {activeJob && (
+              <ActiveJobPanel
+                job={activeJob}
+                nowTs={nowTs}
+                onGotFood={handleGotFood}
+                onSpeakCustomer={() => startMic('customer')}
+                onCustAddrChange={handleCustAddrChange}
+                onDelivered={handleDelivered}
+                onCancel={handleCancelJob}
+              />
+            )}
+
+            <div ref={verdictRef} className="scroll-mt-3">
+              <VerdictCard verdict={verdict} onAccept={handleAcceptOffer} />
+            </div>
+
+            <div
+              className={`rounded-2xl border-2 px-3 py-2.5 text-center transition-colors ${
+                listening
+                  ? 'border-[#ef4444] bg-[#ef4444]/15'
+                  : 'border-[#23304a] bg-[#0f172a]'
+              }`}
+            >
+              <div className="text-[11px] font-bold tracking-wide text-slate-400 mb-2">
+                {listening
+                  ? activeSpeechTarget === 'customer'
+                    ? 'Say customer street or postcode'
+                    : 'Say: pay · shop · "to street"'
+                  : 'Speak 3 parts (no miles needed)'}
+              </div>
+              <div className="flex items-center justify-center gap-1.5 flex-wrap text-xs font-bold text-slate-100">
+                <span className="px-2.5 py-1 rounded-lg bg-[#1a253b] border border-[#33466b]">
+                  1. Pay (£)
+                </span>
+                <ArrowRight className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                <span className="px-2.5 py-1 rounded-lg bg-[#1a253b] border border-[#33466b]">
+                  2. Shop
+                </span>
+                <ArrowRight className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                <span className="px-2.5 py-1 rounded-lg bg-[#1a253b] border border-[#38bdf8] text-[#bae6fd]">
+                  3. to street
+                </span>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => startMic('offer')}
+              className={`w-full min-h-[96px] rounded-2xl px-4 py-4 font-extrabold text-lg flex flex-col items-center justify-center gap-1 cursor-pointer active:scale-[0.99] transition-all ${
+                listening
+                  ? 'bg-gradient-to-br from-[#ef4444] to-[#dc2626] text-white'
+                  : 'bg-gradient-to-br from-[#22c55e] to-[#16a34a] text-[#04210f]'
+              }`}
+            >
+              <span className="flex items-center gap-2">
+                {listening ? (
+                  <MicOff className="w-5 h-5 shrink-0" />
+                ) : (
+                  <Mic className="w-5 h-5 shrink-0" />
+                )}
+                <span>{listening ? 'Listening...' : 'Tap & speak offer'}</span>
+              </span>
+              <span className="text-xs font-semibold opacity-90">
+                e.g. &ldquo;5.30 McDonald&rsquo;s Kirkley to Cambridge Road&rdquo;
+              </span>
+            </button>
+
+            {transcript && (
+              <p className="text-xs text-slate-400 text-center min-h-[18px]">
+                {transcript}
+              </p>
+            )}
+          </div>
+
+          <div className="lg:col-span-5 flex flex-col gap-3">
+            <SettingsPanel
+              selectedHub={selectedHub}
+              onSelectHub={handleSelectHub}
+              returnMode={returnMode}
+              onSelectReturnMode={setReturnMode}
+              settings={settings}
+              onUpdateSetting={handleUpdateSetting}
+              manualText={manualText}
+              onManualTextChange={setManualText}
+              onRunManualTest={handleRunManualTest}
+              diagText={diagText}
+              diagLoading={diagLoading}
+              onRunDiagnostics={handleRunDiagnostics}
+            />
+
+            <DatasetPanel dataset={dataset} />
+          </div>
+        </main>
+      </div>
+    </div>
+  );
+}

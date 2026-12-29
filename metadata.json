@@ -1,0 +1,6 @@
+{
+  "name": "RideSense — Lowestoft Co-Pilot",
+  "description": "Voice-first e-bike delivery co-pilot for Lowestoft riders with live GPS, cycling route calculations, shift tracking, and job dataset export.",
+  "requestFramePermissions": ["microphone", "geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

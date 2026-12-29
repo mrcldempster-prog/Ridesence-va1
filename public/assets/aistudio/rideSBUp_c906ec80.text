@@ -1,0 +1,778 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#090d16" />
+  <title>RideSense v1.2 — Lowestoft Co-Pilot</title>
+  <style>
+    :root {
+      --bg:#090d16; --card:#121928; --border:#23304a; --text:#f8fafc; --muted:#94a3b8;
+      --green:#22c55e; --amber:#f59e0b; --red:#ef4444; --blue:#38bdf8;
+    }
+    * { box-sizing:border-box; font-family:system-ui,-apple-system,Roboto,sans-serif; -webkit-tap-highlight-color:transparent; }
+    body { margin:0; background:var(--bg); color:var(--text); min-height:100vh; }
+    .app { max-width:520px; width:100%; margin:0 auto; padding:12px 14px 32px; display:flex; flex-direction:column; gap:9px; }
+    header { display:flex; justify-content:space-between; align-items:center; gap:6px; }
+    .brand { font-weight:800; font-size:1.08rem; letter-spacing:-0.02em; }
+    .badges { display:flex; gap:5px; }
+    .pill { font-size:0.71rem; padding:4px 8px; border-radius:999px; background:#172136; border:1px solid var(--border); color:var(--blue); font-weight:700; cursor:pointer; }
+    .pill.peak { background:rgba(239,68,68,0.18); border-color:var(--red); color:#fecaca; }
+    .pill.offpeak { background:rgba(34,197,94,0.14); border-color:var(--green); color:#bbf7d0; }
+
+    .shift-bar { background:#0e1626; border:1px solid var(--border); border-radius:12px; padding:8px 12px; display:flex; justify-content:space-between; align-items:center; font-size:0.82rem; font-weight:700; }
+    .shift-bar strong { color:var(--green); }
+
+    .active-card { background:linear-gradient(135deg,rgba(56,189,248,0.14),rgba(34,197,94,0.1)); border:2px solid var(--blue); border-radius:16px; padding:13px; display:flex; flex-direction:column; gap:8px; }
+    .active-head { display:flex; justify-content:space-between; align-items:center; font-weight:800; font-size:0.95rem; }
+    .btn-row { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+    .nav-btn { width:100%; padding:11px 9px; border-radius:11px; border:0; font-weight:900; font-size:0.86rem; cursor:pointer; text-align:center; text-decoration:none; display:block; }
+    .nav-blue { background:var(--blue); color:#041d2e; }
+    .nav-green { background:var(--green); color:#04210f; }
+    .nav-amber { background:var(--amber); color:#241402; }
+    .nav-purple { background:#a855f7; color:#1f0438; }
+    .nav-red { background:#261620; color:#fca5a5; border:1px solid rgba(239,68,68,0.4); }
+
+    .verdict-card { border-radius:18px; padding:14px; background:var(--card); border:2px solid var(--border); }
+    .verdict-card.take { border-color:var(--green); background:rgba(34,197,94,0.12); }
+    .verdict-card.borderline { border-color:var(--amber); background:rgba(245,158,11,0.12); }
+    .verdict-card.skip { border-color:var(--red); background:rgba(239,68,68,0.12); }
+    .verdict-top { display:flex; justify-content:space-between; align-items:baseline; }
+    .verdict-label { font-size:1.52rem; font-weight:900; letter-spacing:-0.03em; }
+    .rate-big { font-size:1.42rem; font-weight:800; }
+    .verdict-reason { color:#e2e8f0; font-size:0.84rem; margin:6px 0 9px; line-height:1.38; }
+    .breakdown { display:grid; grid-template-columns:repeat(2,1fr); gap:7px; margin-bottom:9px; }
+    .metric { background:rgba(9,13,22,0.75); border:1px solid var(--border); border-radius:10px; padding:7px 9px; }
+    .metric small { display:block; font-size:0.68rem; color:var(--muted); }
+    .metric strong { font-size:0.86rem; }
+
+    .say-guide { background:#0f172a; border:2px solid #263554; border-radius:14px; padding:8px 6px; text-align:center; }
+    .say-guide.active { border-color:var(--red); background:rgba(239,68,68,0.14); }
+    .say-title { font-size:0.67rem; text-transform:uppercase; letter-spacing:0.08em; color:var(--muted); font-weight:800; margin-bottom:5px; }
+    .say-steps { display:flex; justify-content:center; align-items:center; gap:4px; flex-wrap:wrap; }
+    .say-chip { background:#1a253b; border:1px solid #33466b; padding:4px 8px; border-radius:8px; font-weight:800; font-size:0.76rem; }
+    .say-arrow { color:var(--muted); font-weight:900; font-size:0.76rem; }
+
+    .mic-btn { width:100%; min-height:90px; border-radius:20px; border:0; background:linear-gradient(135deg,#22c55e,#16a34a); color:#04210f; font-size:1.18rem; font-weight:900; cursor:pointer; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:3px; }
+    .mic-btn.listening { background:linear-gradient(135deg,#ef4444,#dc2626); color:#fff; }
+    .mic-sub { font-size:0.77rem; font-weight:700; opacity:0.9; }
+    .transcript { font-size:0.81rem; color:var(--muted); text-align:center; min-height:18px; }
+
+    .spot-bar { display:flex; gap:5px; flex-wrap:wrap; }
+    .spot-btn { flex:1 1 auto; padding:8px 6px; border-radius:9px; border:1px solid var(--border); background:#090d16; color:var(--muted); font-weight:700; font-size:0.73rem; cursor:pointer; }
+    .spot-btn.active { border-color:var(--green); color:#bbf7d0; background:rgba(34,197,94,0.14); }
+    .toggles { display:grid; grid-template-columns:1.2fr 1fr 1fr; gap:6px; }
+    .toggle-btn { padding:9px 5px; border-radius:9px; border:1px solid var(--border); background:#090d16; color:var(--muted); font-weight:700; font-size:0.74rem; cursor:pointer; }
+    .toggle-btn.active { border-color:var(--blue); color:var(--text); background:rgba(56,189,248,0.16); }
+
+    .controls { background:var(--card); border:1px solid var(--border); border-radius:14px; padding:11px; display:flex; flex-direction:column; gap:8px; }
+    .row { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+    label { font-size:0.7rem; color:var(--muted); display:block; margin-bottom:2px; }
+    input[type="number"], input[type="text"] { width:100%; background:#090d16; color:var(--text); border:1px solid var(--border); border-radius:8px; padding:8px 9px; font-size:0.88rem; font-weight:600; }
+    .test-bar { display:flex; gap:6px; align-items:center; }
+    .btn-sm { background:#1c273d; color:var(--text); border:1px solid var(--border); border-radius:8px; padding:7px 10px; font-weight:700; font-size:0.78rem; cursor:pointer; }
+    .hidden { display:none !important; }
+    .log-list { font-size:0.76rem; color:var(--muted); display:flex; flex-direction:column; gap:5px; max-height:150px; overflow-y:auto; }
+    .log-item { display:flex; justify-content:space-between; gap:8px; background:#090d16; padding:6px 9px; border-radius:8px; border:1px solid var(--border); }
+    .insight-grid { display:grid; grid-template-columns:1fr 1fr; gap:7px; }
+    .diag { font-size:0.76rem; background:#090d16; border:1px solid var(--border); border-radius:8px; padding:8px; color:#cbd5e1; white-space:pre-line; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <div class="brand">⚡ RideSense <span style="color:var(--green)">v1.2</span></div>
+      <div class="badges">
+        <button id="gpsBtn" class="pill">📡 GPS: OFF</button>
+        <button id="peakBtn" class="pill offpeak">🟢 OFF-PEAK</button>
+      </div>
+    </header>
+
+    <div class="shift-bar">
+      <span>Shift: <strong id="shiftEarned">£0.00</strong> • <span id="shiftJobs">0</span> jobs • <span id="shiftRate">£0.00/hr</span></span>
+      <button id="resetShiftBtn" class="btn-sm" style="padding:4px 8px;font-size:0.72rem;">Reset Shift</button>
+    </div>
+
+    <div id="activePanel" class="active-card hidden">
+      <div class="active-head">
+        <span id="activeTitle">🚴 Active Job</span>
+        <span id="activeTimer" style="color:var(--amber);font-size:0.84rem;">0m</span>
+      </div>
+      <div class="btn-row">
+        <a id="navShopLink" href="#" target="_blank" rel="noopener" class="nav-btn nav-blue">🗺️ MAP TO SHOP</a>
+        <button id="gotFoodBtn" class="nav-btn nav-purple">🛍️ GOT FOOD</button>
+      </div>
+      <div class="btn-row">
+        <button id="speakCustBtn" class="nav-btn nav-amber">🎙️ CUSTOMER ADDR</button>
+        <a id="navCustLink" href="#" target="_blank" rel="noopener" class="nav-btn nav-blue">🗺️ MAP CUSTOMER</a>
+      </div>
+      <input id="custAddrInput" type="text" placeholder="Customer street / postcode (auto-filled)" />
+      <div class="btn-row">
+        <button id="deliveredBtn" class="nav-btn nav-green">🏁 DELIVERED</button>
+        <button id="cancelJobBtn" class="nav-btn nav-red">✕ Cancel</button>
+      </div>
+    </div>
+
+    <div id="verdictCard" class="verdict-card">
+      <div class="verdict-top">
+        <div id="verdictLabel" class="verdict-label">READY</div>
+        <div id="verdictRate" class="rate-big">£12.71+</div>
+      </div>
+      <div id="verdictReason" class="verdict-reason">
+        GPS stays remembered & your ride to the shop now always counts cleanly in total time.
+      </div>
+      <div class="breakdown">
+        <div class="metric"><small>Pay & Start</small><strong id="mPay">—</strong></div>
+        <div class="metric"><small>To Shop + Job + Ret</small><strong id="mMiles">—</strong></div>
+        <div class="metric"><small>Total Time</small><strong id="mTime">—</strong></div>
+        <div class="metric"><small>End Position</small><strong id="mEndZone">—</strong></div>
+      </div>
+      <a id="acceptMapBtn" href="#" target="_blank" rel="noopener" class="nav-btn nav-green hidden">✅ ACCEPT & MAP TO SHOP</a>
+    </div>
+
+    <div id="sayGuide" class="say-guide">
+      <div id="sayTitle" class="say-title">Speak 3 Parts (No Miles Needed!)</div>
+      <div class="say-steps">
+        <span class="say-chip">1. PAY (£)</span><span class="say-arrow">→</span>
+        <span class="say-chip">2. SHOP</span><span class="say-arrow">→</span>
+        <span class="say-chip" style="border-color:var(--blue);color:#bae6fd;">3. to STREET</span>
+      </div>
+    </div>
+
+    <button id="micBtn" class="mic-btn">
+      <span id="micTitle">🎙️ TAP & SPEAK OFFER</span>
+      <span class="mic-sub" id="micSub">e.g. "5.30 McDonald's Kirkley to Cambridge Road"</span>
+    </button>
+    <div id="transcript" class="transcript"></div>
+
+    <div class="controls" style="padding:9px;">
+      <label>Where are you right now? (GPS overrides when locked)</label>
+      <div class="spot-bar">
+        <button class="spot-btn" data-hub="none">Skip (0 mi)</button>
+        <button class="spot-btn active" data-hub="town">Town</button>
+        <button class="spot-btn" data-hub="kirkley">Kirkley</button>
+        <button class="spot-btn" data-hub="northquay">N. Quay</button>
+        <button class="spot-btn" data-hub="tower">Tower Rd</button>
+        <button class="spot-btn" data-hub="leisure">Leisure</button>
+      </div>
+    </div>
+
+    <div class="toggles">
+      <button id="modeAuto" class="toggle-btn active">⚡ Auto Return</button>
+      <button id="modeForceOut" class="toggle-btn">↩️ Force +1 mi</button>
+      <button id="modeForceIn" class="toggle-btn">📍 Force 0 mi</button>
+    </div>
+
+    <div class="controls">
+      <div class="row">
+        <div><label>Min Hourly Floor (£/hr)</label><input id="minHourly" type="number" step="0.01" value="12.71" /></div>
+        <div><label>Long Approach Warn (mi)</label><input id="maxApproach" type="number" step="0.1" value="1.5" /></div>
+      </div>
+      <div class="row">
+        <div><label>Fallback Trigger (mi ≥)</label><input id="returnTrigger" type="number" step="0.1" value="2.5" /></div>
+        <div><label>Fallback Return (mi)</label><input id="defaultDeadhead" type="number" step="0.1" value="1.0" /></div>
+      </div>
+      <div class="row">
+        <div><label>E-Bike Speed (mph)</label><input id="avgSpeed" type="number" step="0.5" value="12.0" /></div>
+        <div><label>Lock + Drop Buffer (mins)</label><input id="bufferMins" type="number" step="1" value="4" /></div>
+      </div>
+      <div class="test-bar">
+        <input id="manualText" type="text" placeholder="Type test phrase..." value="5.30 McDonald's Kirkley Rise to Cambridge Road" />
+        <button id="testBtn" class="btn-sm">Run</button>
+      </div>
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <span style="font-size:0.75rem;color:var(--muted);">Check if phone can reach map/street APIs:</span>
+        <button id="diagBtn" class="btn-sm">🔧 Test APIs</button>
+      </div>
+      <div id="diagBox" class="diag hidden"></div>
+    </div>
+
+    <div class="controls">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+        <strong style="font-size:0.86rem;">📊 Lowestoft Dataset (<span id="dsCount">0</span> Saved)</strong>
+        <button id="exportCsvBtn" class="btn-sm" style="background:#166534;border-color:#22c55e;">📥 Export CSV</button>
+      </div>
+      <div class="insight-grid">
+        <div class="metric"><small>Best Day</small><strong id="insBestDay">—</strong></div>
+        <div class="metric"><small>Best Hour</small><strong id="insBestHour">—</strong></div>
+        <div class="metric"><small>Avg Real £/hr</small><strong id="insAvgRate">—</strong></div>
+        <div class="metric"><small>Total Logged £</small><strong id="insTotalPay">£0.00</strong></div>
+      </div>
+      <div id="dsList" class="log-list"></div>
+    </div>
+  </div>
+
+  <script>
+    const LOWESTOFT_CENTER = { lat: 52.4728, lon: 1.7490 };
+
+    const HUBS = {
+      town:{name:"Town Centre",lat:52.4765,lon:1.7523},
+      kirkley:{name:"Kirkley",lat:52.4660,lon:1.7440},
+      northquay:{name:"North Quay",lat:52.4787,lon:1.7330},
+      tower:{name:"Tower Road",lat:52.4480,lon:1.7200},
+      leisure:{name:"Leisure Way",lat:52.4958,lon:1.7377},
+      oulton:{name:"Oulton Broad",lat:52.4725,lon:1.7105}
+    };
+
+    const LOCAL_STREETS = {
+      "alexandra road":{lat:52.4780,lon:1.7506,label:"Alexandra Road"},
+      "cambridge road":{lat:52.4844,lon:1.7514,label:"Cambridge Road"},
+      "clarence road":{lat:52.4838,lon:1.7508,label:"Clarence Road"},
+      "edinburgh road":{lat:52.4834,lon:1.7495,label:"Edinburgh Road"},
+      "melbourne road":{lat:52.4830,lon:1.7490,label:"Melbourne Road"},
+      "st margaret":{lat:52.4865,lon:1.7465,label:"St Margaret's Road"},
+      "margaret road":{lat:52.4865,lon:1.7465,label:"St Margaret's Road"},
+      "margret":{lat:52.4865,lon:1.7465,label:"St Margaret's Road"},
+      "yarmouth road":{lat:52.4900,lon:1.7425,label:"Yarmouth Road"},
+      "london road south":{lat:52.4630,lon:1.7440,label:"London Road South"},
+      "london road north":{lat:52.4765,lon:1.7523,label:"London Road North"},
+      "marine parade":{lat:52.4640,lon:1.7450,label:"Marine Parade"},
+      "hollingsworth":{lat:52.4885,lon:1.7395,label:"Hollingsworth Road"},
+      "normanston":{lat:52.4825,lon:1.7330,label:"Normanston Drive"},
+      "denmark road":{lat:52.4748,lon:1.7405,label:"Denmark Road"},
+      "peto way":{lat:52.4775,lon:1.7335,label:"Peto Way"},
+      "waveney drive":{lat:52.4685,lon:1.7370,label:"Waveney Drive"},
+      "notley road":{lat:52.4655,lon:1.7260,label:"Notley Road"},
+      "oulton road":{lat:52.4805,lon:1.7240,label:"Oulton Road"},
+      "bloodmoor":{lat:52.4485,lon:1.7080,label:"Bloodmoor Road"},
+      "elmhurst":{lat:52.4590,lon:1.7330,label:"Elmhurst Avenue"},
+      "stradbroke":{lat:52.4545,lon:1.7375,label:"Stradbroke Road"},
+      "cliftonville":{lat:52.4570,lon:1.7390,label:"Cliftonville Road"},
+      "pakefield road":{lat:52.4585,lon:1.7410,label:"Pakefield Road"},
+      "pakefield":{lat:52.4565,lon:1.7375,label:"Pakefield"},
+      "carlton colville":{lat:52.4495,lon:1.6990,label:"Carlton Colville"},
+      "kessingland":{lat:52.4190,lon:1.7250,label:"Kessingland"},
+      "corton":{lat:52.5180,lon:1.7420,label:"Corton"},
+      "gunton":{lat:52.5020,lon:1.7430,label:"Gunton"},
+      "hopton":{lat:52.5400,lon:1.7290,label:"Hopton"},
+      "blundeston":{lat:52.5190,lon:1.7030,label:"Blundeston"},
+      "oulton broad":{lat:52.4725,lon:1.7105,label:"Oulton Broad"},
+      "oulton village":{lat:52.4885,lon:1.7145,label:"Oulton Village"},
+      "gisleham":{lat:52.4425,lon:1.7145,label:"Gisleham"},
+      "whitton":{lat:52.4600,lon:1.7290,label:"Whitton"},
+      "town centre":{lat:52.4765,lon:1.7523,label:"Town Centre"},
+      "north quay":{lat:52.4787,lon:1.7330,label:"North Quay"},
+      "kirkley":{lat:52.4660,lon:1.7440,label:"Kirkley"}
+    };
+
+    const VENDORS = [
+      {keys:["burger king"],name:"Burger King North Quay",lat:52.4787,lon:1.7330,offWait:22,peakWait:25,type:"always_slow",mapDest:"Burger King, North Quay Retail Park, Lowestoft NR32 2ED"},
+      {keys:["asda"],name:"ASDA Horn Hill",lat:52.4691,lon:1.7442,offWait:15,peakWait:40,type:"supermarket",mapDest:"Asda, Horn Hill, Lowestoft NR33 0PX"},
+      {keys:["morrisons tower"],name:"Morrisons Tower Rd",lat:52.4480,lon:1.7200,offWait:15,peakWait:40,type:"supermarket",mapDest:"Morrisons, Tower Road, Lowestoft NR33 7NG"},
+      {keys:["morrisons"],name:"Morrisons North Quay",lat:52.4795,lon:1.7320,offWait:15,peakWait:40,type:"supermarket",mapDest:"Morrisons, North Quay Retail Park, Lowestoft NR32 2ED"},
+      {keys:["sainsbury","sainsburys"],name:"Sainsbury's Tower Rd",lat:52.4480,lon:1.7200,offWait:15,peakWait:40,type:"supermarket",mapDest:"Sainsbury's, Tower Road, Lowestoft NR33 7NG"},
+      {keys:["tesco"],name:"Tesco Leisure Way",lat:52.4950,lon:1.7395,offWait:15,peakWait:40,type:"supermarket",mapDest:"Tesco, Leisure Way, Lowestoft NR32 4TZ"},
+      {keys:["mcdonalds leisure","leisure way"],name:"McDonald's Leisure Way",lat:52.4958,lon:1.7377,offWait:5,peakWait:15,type:"fastfood",mapDest:"McDonald's, Leisure Way, Lowestoft NR32 4TZ"},
+      {keys:["mcdonalds arbor","arbor lane","pakefield mcdonald"],name:"McDonald's Arbor Lane",lat:52.4525,lon:1.7245,offWait:5,peakWait:15,type:"fastfood",mapDest:"McDonald's, Arbor Lane, Lowestoft NR33 7BQ"},
+      {keys:["mcdonalds town","london road mcdonald"],name:"McDonald's London Rd",lat:52.4765,lon:1.7523,offWait:5,peakWait:15,type:"fastfood",mapDest:"McDonald's, 37 London Road North, Lowestoft NR32 1BH"},
+      {keys:["mcdonalds kirkley","kirkley rise"],name:"McDonald's Kirkley",lat:52.4660,lon:1.7440,offWait:5,peakWait:15,type:"fastfood",mapDest:"McDonald's, Kirkley Rise, Lowestoft NR33 0FD"},
+      {keys:["mcdonalds","mcdonald","maccies","maccy"],name:"McDonald's Kirkley",lat:52.4660,lon:1.7440,offWait:5,peakWait:15,type:"fastfood",mapDest:"McDonald's, Kirkley Rise, Lowestoft NR33 0FD"},
+      {keys:["tower road","gateway"],name:"Tower Road / Gateway",lat:52.4480,lon:1.7200,offWait:5,peakWait:15,type:"fastfood",mapDest:"Gateway Retail Park, Tower Road, Lowestoft NR33 7NR"},
+      {keys:["kfc"],name:"KFC Marine Parade",lat:52.4648,lon:1.7446,offWait:5,peakWait:15,type:"fastfood",mapDest:"KFC, Marine Parade, Lowestoft NR33 0QN"},
+      {keys:["taco bell","taco belle"],name:"Taco Bell London Rd",lat:52.4764,lon:1.7523,offWait:5,peakWait:15,type:"fastfood",mapDest:"Taco Bell, 35 London Road North, Lowestoft NR32 1BH"},
+      {keys:["greggs","gregs"],name:"Greggs London Rd",lat:52.4760,lon:1.7522,offWait:4,peakWait:7,type:"quick",mapDest:"Greggs, London Road North, Lowestoft NR32 1BH"},
+      {keys:["subway"],name:"Subway North Quay",lat:52.4785,lon:1.7335,offWait:4,peakWait:7,type:"quick",mapDest:"Subway, North Quay Retail Park, Lowestoft NR32 2ED"},
+      {keys:["dominos","domino"],name:"Domino's Lowestoft",lat:52.4740,lon:1.7500,offWait:6,peakWait:12,type:"fastfood",mapDest:"Domino's Pizza, Lowestoft"},
+      {keys:["co-op","coop"],name:"Co-op Lowestoft",lat:52.4750,lon:1.7510,offWait:4,peakWait:6,type:"quick",mapDest:"Co-op Food, Lowestoft"}
+    ];
+
+    let dataset = JSON.parse(localStorage.getItem('rs_dataset') || '[]');
+    let shiftStats = JSON.parse(localStorage.getItem('rs_shift') || '{"earned":0,"jobs":0,"start":null}');
+    let activeJob = JSON.parse(localStorage.getItem('rs_active') || 'null');
+    let lastOffer = null, returnMode = 'auto', peakOverride = 'auto';
+    let selectedHub = localStorage.getItem('rs_hub') || 'town';
+    let gpsWanted = localStorage.getItem('rs_gps') === '1';
+    let userGPS = null, gpsWatchId = null, speechTarget = 'offer';
+
+    const $ = (id) => document.getElementById(id);
+    const bikeMapUrl = (dest) => `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(dest)}&travelmode=bicycling`;
+
+    ['minHourly','maxApproach','returnTrigger','defaultDeadhead','avgSpeed','bufferMins'].forEach(k => {
+      const s = localStorage.getItem('rs_' + k); if (s) $(k).value = s;
+      $(k).onchange = () => localStorage.setItem('rs_' + k, $(k).value);
+    });
+
+    function isPeakNow() {
+      if (peakOverride === 'peak') return true;
+      if (peakOverride === 'off') return false;
+      const m = new Date().getHours()*60 + new Date().getMinutes();
+      return (m >= 720 && m <= 840) || (m >= 1020 && m <= 1170);
+    }
+    function updatePeakBadge() {
+      const p = isPeakNow();
+      $('peakBtn').className = 'pill ' + (p ? 'peak' : 'offpeak');
+      $('peakBtn').textContent = (p ? '🔥 PEAK NOW' : '🟢 OFF-PEAK') + (peakOverride === 'auto' ? '' : ' (M)');
+    }
+    setInterval(updatePeakBadge, 30000); updatePeakBadge();
+    $('peakBtn').onclick = () => { peakOverride = peakOverride === 'auto' ? 'peak' : peakOverride === 'peak' ? 'off' : 'auto'; updatePeakBadge(); };
+
+    function straightMiles(lat1, lon1, lat2, lon2) {
+      const R = 3958.8, dLat = (lat2-lat1)*Math.PI/180, dLon = (lon2-lon1)*Math.PI/180;
+      const a = Math.sin(dLat/2)**2 + Math.cos(lat1*Math.PI/180)*Math.cos(lat2*Math.PI/180)*Math.sin(dLon/2)**2;
+      return 2 * R * Math.asin(Math.sqrt(a));
+    }
+
+    async function fetchWithTimeout(url, opts = {}, ms = 1800) {
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), ms);
+      try {
+        const res = await fetch(url, { ...opts, signal: ctrl.signal });
+        clearTimeout(t);
+        return res;
+      } catch (e) { clearTimeout(t); throw e; }
+    }
+
+    async function getCyclingMiles(from, to) {
+      if (straightMiles(from.lat, from.lon, to.lat, to.lon) < 0.12) return { miles: 0, exact: true, source: 'Near' };
+      try {
+        const res = await fetchWithTimeout(`https://routing.openstreetmap.de/routed-bike/route/v1/driving/${from.lon},${from.lat};${to.lon},${to.lat}?overview=false`, {}, 1700);
+        if (res.ok) {
+          const d = await res.json();
+          if (d.routes?.[0]) return { miles: +(d.routes[0].distance / 1609.344).toFixed(2), exact: true, source: 'OSRM' };
+        }
+      } catch {}
+      try {
+        const res = await fetchWithTimeout('https://valhalla1.openstreetmap.de/route', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ locations:[{lat:from.lat,lon:from.lon},{lat:to.lat,lon:to.lon}], costing:'bicycle', units:'miles' })
+        }, 1700);
+        if (res.ok) {
+          const d = await res.json();
+          if (d.trip?.summary?.length) return { miles: +d.trip.summary.length.toFixed(2), exact: true, source: 'Valhalla' };
+        }
+      } catch {}
+      return { miles: +(straightMiles(from.lat, from.lon, to.lat, to.lon) * 1.45).toFixed(2), exact: false, source: 'Est' };
+    }
+
+    async function geocodeLowestoft(query) {
+      const clean = query.toLowerCase().replace(/['’]/g, '').replace(/[.,]/g, ' ').replace(/\s+/g, ' ').trim();
+      for (const [k, v] of Object.entries(LOCAL_STREETS)) {
+        if (clean.includes(k)) return v;
+      }
+      const pcMatch = clean.match(/\b(nr\d{1,2}\s*\d[a-z]{2})\b/i);
+      if (pcMatch) {
+        try {
+          const res = await fetchWithTimeout(`https://api.postcodes.io/postcodes/${encodeURIComponent(pcMatch[1].replace(/\s+/g,''))}`, {}, 1800);
+          if (res.ok) {
+            const d = await res.json();
+            if (d.result) return { lat: d.result.latitude, lon: d.result.longitude, label: pcMatch[1].toUpperCase() };
+          }
+        } catch {}
+      }
+      try {
+        const url = `https://nominatim.openstreetmap.org/search?format=json&countrycodes=gb&viewbox=1.66,52.56,1.79,52.40&bounded=1&limit=3&q=${encodeURIComponent(clean + ' Lowestoft')}`;
+        const res = await fetchWithTimeout(url, {}, 2000);
+        if (res.ok) {
+          const arr = await res.json();
+          if (arr?.[0]) {
+            const lat = parseFloat(arr[0].lat), lon = parseFloat(arr[0].lon);
+            if (straightMiles(lat, lon, LOWESTOFT_CENTER.lat, LOWESTOFT_CENTER.lon) <= 8) {
+              return { lat, lon, label: (arr[0].display_name || clean).split(',')[0] };
+            }
+          }
+        }
+      } catch {}
+      return null;
+    }
+
+    function applySpotUI() {
+      document.querySelectorAll('.spot-btn').forEach(b => b.classList.toggle('active', b.dataset.hub === selectedHub));
+    }
+    applySpotUI();
+
+    function startGPS() {
+      if (!navigator.geolocation) return;
+      $('gpsBtn').textContent = '📡 Locating...';
+      gpsWatchId = navigator.geolocation.watchPosition(pos => {
+        userGPS = { lat: pos.coords.latitude, lon: pos.coords.longitude };
+        $('gpsBtn').textContent = '📡 GPS: ON';
+        let best = 'town', minD = 99;
+        for (const [k,h] of Object.entries(HUBS)) { const d = straightMiles(userGPS.lat, userGPS.lon, h.lat, h.lon); if (d < minD) { minD = d; best = k; } }
+        selectedHub = best; applySpotUI();
+      }, () => { $('gpsBtn').textContent = '📡 GPS Denied'; }, { enableHighAccuracy:true, maximumAge:15000 });
+    }
+
+    function getOneShotGPS() {
+      return new Promise(resolve => {
+        if (!navigator.geolocation) return resolve(null);
+        navigator.geolocation.getCurrentPosition(
+          pos => {
+            userGPS = { lat: pos.coords.latitude, lon: pos.coords.longitude };
+            $('gpsBtn').textContent = '📡 GPS: ON';
+            resolve(userGPS);
+          },
+          () => resolve(null),
+          { enableHighAccuracy: true, timeout: 1600, maximumAge: 30000 }
+        );
+      });
+    }
+
+    if (gpsWanted) startGPS();
+
+    $('gpsBtn').onclick = () => {
+      if (gpsWatchId !== null) {
+        navigator.geolocation.clearWatch(gpsWatchId);
+        gpsWatchId = null; userGPS = null; gpsWanted = false;
+        localStorage.setItem('rs_gps', '0');
+        $('gpsBtn').textContent = '📡 GPS: OFF';
+      } else {
+        gpsWanted = true; localStorage.setItem('rs_gps', '1');
+        startGPS();
+      }
+    };
+
+    document.querySelectorAll('.spot-btn').forEach(b => {
+      b.onclick = () => {
+        selectedHub = b.dataset.hub;
+        localStorage.setItem('rs_hub', selectedHub);
+        applySpotUI();
+      };
+    });
+
+    $('diagBtn').onclick = async () => {
+      const box = $('diagBox'); box.classList.remove('hidden');
+      box.textContent = 'Testing phone APIs...';
+      const out = [];
+      out.push(`Speech Mic: ${(window.SpeechRecognition || window.webkitSpeechRecognition) ? '✅ Supported' : '❌ Missing'}`);
+      out.push(`GPS Lock: ${userGPS ? `✅ ${userGPS.lat.toFixed(4)}, ${userGPS.lon.toFixed(4)}` : (gpsWanted ? '⏳ Waiting for GPS signal' : 'OFF (Using ' + selectedHub + ')')}`);
+      try {
+        const r = await fetchWithTimeout('https://api.postcodes.io/postcodes/NR330FD', {}, 2500);
+        out.push(`Postcodes.io: ${r.ok ? '✅ OK' : '❌ HTTP ' + r.status}`);
+      } catch { out.push('Postcodes.io: ❌ Blocked/Offline'); }
+      try {
+        const r = await fetchWithTimeout('https://nominatim.openstreetmap.org/search?format=json&limit=1&q=Cambridge+Road+Lowestoft', {}, 2500);
+        out.push(`Nominatim Streets: ${r.ok ? '✅ OK' : '❌ HTTP ' + r.status}`);
+      } catch { out.push('Nominatim Streets: ❌ Blocked (local table works)'); }
+      const bike = await getCyclingMiles(LOCAL_STREETS['st margaret'], HUBS.kirkley);
+      out.push(`Bike Router (${bike.source}): ${bike.exact ? '✅ ' + bike.miles + ' mi' : '⚠️ Fallback est ' + bike.miles + ' mi'}`);
+      box.textContent = out.join('\n');
+    };
+
+    function speak(text) {
+      if (!('speechSynthesis' in window)) return;
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text); u.lang = 'en-GB'; u.rate = 1.08;
+      window.speechSynthesis.speak(u);
+    }
+
+    function wordsToNumbers(str) {
+      const map = {zero:0,one:1,two:2,three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9,ten:10,eleven:11,twelve:12,thirteen:13,fourteen:14,fifteen:15,sixteen:16,seventeen:17,eighteen:18,nineteen:19,twenty:20,thirty:30,forty:40,fifty:50,sixty:60,seventy:70,eighty:80,ninety:90};
+      let s = str.toLowerCase().replace(/['’]/g, '').replace(/[,]/g, ' ')
+        .replace(/\ba mile and a half\b/g,'1.5 miles').replace(/\bhalf a mile\b/g,'0.5 miles').replace(/\bpoint\b/g,'.');
+      s = s.replace(/\b(twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)\s+(one|two|three|four|five|six|seven|eight|nine)\b/g,(_,a,b)=>String(map[a]+map[b]));
+      Object.keys(map).forEach(w => { s = s.replace(new RegExp(`\\b${w}\\b`,'g'), String(map[w])); });
+      s = s.replace(/(\d+)\s+and\s+a\s+half/g,(_,n)=>`${n}.5`).replace(/(\d)\s*\.\s*(\d)/g,'$1.$2');
+      return s.replace(/\b(\d{1,2})\s+(?:oh|o)\s+(\d)\b/g, '$1.0$2').replace(/\s+/g,' ').trim();
+    }
+
+    function updateShiftUI() {
+      $('shiftEarned').textContent = `£${shiftStats.earned.toFixed(2)}`;
+      $('shiftJobs').textContent = shiftStats.jobs;
+      const hrs = shiftStats.start ? Math.max((Date.now() - shiftStats.start)/3600000, 0.15) : 0;
+      $('shiftRate').textContent = `£${(hrs > 0 && shiftStats.earned > 0 ? shiftStats.earned/hrs : 0).toFixed(2)}/hr`;
+    }
+
+    function updateCustLink() {
+      const val = $('custAddrInput').value.trim();
+      const q = val ? (val.toLowerCase().includes('lowestoft') ? val : `${val}, Lowestoft, UK`) : 'Lowestoft, UK';
+      $('navCustLink').href = bikeMapUrl(q);
+    }
+    $('custAddrInput').oninput = () => {
+      updateCustLink();
+      if (activeJob) { activeJob.custAddr = $('custAddrInput').value; localStorage.setItem('rs_active', JSON.stringify(activeJob)); }
+    };
+
+    function renderActiveJob() {
+      if (!activeJob) { $('activePanel').classList.add('hidden'); return; }
+      $('activePanel').classList.remove('hidden');
+      $('activeTitle').textContent = `🚴 ${activeJob.vendorName} (£${activeJob.pay.toFixed(2)})`;
+      $('navShopLink').href = bikeMapUrl(activeJob.mapDest);
+      $('deliveredBtn').textContent = `🏁 DELIVERED (+£${activeJob.pay.toFixed(2)})`;
+      $('custAddrInput').value = activeJob.custAddr || '';
+      updateCustLink();
+      $('activeTimer').textContent = `${Math.floor((Date.now() - activeJob.startedAt)/60000)}m`;
+      $('gotFoodBtn').textContent = activeJob.pickedUpAt ? `✓ GOT FOOD (${Math.max(1, Math.round((activeJob.pickedUpAt - activeJob.startedAt)/60000))}m)` : '🛍️ GOT FOOD';
+    }
+    setInterval(() => { if (activeJob) renderActiveJob(); }, 15000);
+
+    $('acceptMapBtn').onclick = () => {
+      if (!lastOffer) return;
+      activeJob = { ...lastOffer, startedAt: Date.now(), pickedUpAt: null, custAddr: lastOffer.dropLabel || '' };
+      localStorage.setItem('rs_active', JSON.stringify(activeJob));
+      if (!shiftStats.start) { shiftStats.start = Date.now(); localStorage.setItem('rs_shift', JSON.stringify(shiftStats)); }
+      renderActiveJob();
+    };
+    $('gotFoodBtn').onclick = () => {
+      if (!activeJob) return;
+      activeJob.pickedUpAt = Date.now(); localStorage.setItem('rs_active', JSON.stringify(activeJob));
+      renderActiveJob(); speak('Food collected.');
+    };
+    $('deliveredBtn').onclick = () => {
+      if (!activeJob) return;
+      const now = new Date();
+      if (!shiftStats.start) shiftStats.start = Date.now();
+      shiftStats.earned += activeJob.pay; shiftStats.jobs += 1;
+      localStorage.setItem('rs_shift', JSON.stringify(shiftStats));
+      const actualTotalMins = Math.max(1, Math.round((now.getTime() - activeJob.startedAt) / 60000));
+      const actualShopMins = activeJob.pickedUpAt ? Math.max(1, Math.round((activeJob.pickedUpAt - activeJob.startedAt) / 60000)) : null;
+      const actualHourly = +((activeJob.pay / actualTotalMins) * 60).toFixed(2);
+      dataset.unshift({
+        id: now.getTime(), iso: now.toISOString(), date: now.toISOString().slice(0, 10),
+        year: now.getFullYear(), month: now.toLocaleString('en-GB', { month: 'short' }),
+        day: now.toLocaleString('en-GB', { weekday: 'short' }), hour: now.getHours(),
+        peak: activeJob.isPeak ? 'Peak' : 'Off-Peak', vendor: activeJob.vendorName,
+        pay: +activeJob.pay.toFixed(2), approachMi: activeJob.approachMiles, offerMi: activeJob.offerMiles,
+        returnMi: activeJob.deadhead, totalMi: +(activeJob.approachMiles + activeJob.offerMiles + activeJob.deadhead).toFixed(2),
+        estMins: activeJob.estMins, actualShopMins, actualTotalMins,
+        estHourly: +activeJob.estHourly.toFixed(2), actualHourly, customerArea: (activeJob.custAddr || '').trim()
+      });
+      localStorage.setItem('rs_dataset', JSON.stringify(dataset));
+      speak(`Delivered and logged. Real rate ${actualHourly.toFixed(2)} an hour.`);
+      activeJob = null; localStorage.removeItem('rs_active');
+      renderActiveJob(); updateShiftUI(); renderDataset();
+    };
+    $('cancelJobBtn').onclick = () => { activeJob = null; localStorage.removeItem('rs_active'); renderActiveJob(); };
+    $('resetShiftBtn').onclick = () => { shiftStats = {earned:0,jobs:0,start:null}; localStorage.setItem('rs_shift', JSON.stringify(shiftStats)); updateShiftUI(); };
+
+    function renderDataset() {
+      $('dsCount').textContent = dataset.length;
+      if (!dataset.length) {
+        $('insBestDay').textContent = '—'; $('insBestHour').textContent = '—';
+        $('insAvgRate').textContent = '—'; $('insTotalPay').textContent = '£0.00';
+        $('dsList').innerHTML = '<div>Accepted & delivered jobs save here permanently with date, day, month & real £/hr.</div>';
+        return;
+      }
+      const byDay = {}, byHour = {}; let sumPay = 0, sumMins = 0;
+      dataset.forEach(r => {
+        sumPay += r.pay; sumMins += r.actualTotalMins;
+        byDay[r.day] = byDay[r.day] || { p:0, m:0 }; byDay[r.day].p += r.pay; byDay[r.day].m += r.actualTotalMins;
+        const hk = `${String(r.hour).padStart(2,'0')}:00`;
+        byHour[hk] = byHour[hk] || { p:0, m:0 }; byHour[hk].p += r.pay; byHour[hk].m += r.actualTotalMins;
+      });
+      const bestDay = Object.entries(byDay).map(([k,v]) => [k, (v.p/v.m)*60]).sort((a,b)=>b[1]-a[1])[0];
+      const bestHour = Object.entries(byHour).map(([k,v]) => [k, (v.p/v.m)*60]).sort((a,b)=>b[1]-a[1])[0];
+      $('insBestDay').textContent = `${bestDay[0]} (£${bestDay[1].toFixed(2)}/hr)`;
+      $('insBestHour').textContent = `${bestHour[0]} (£${bestHour[1].toFixed(2)}/hr)`;
+      $('insAvgRate').textContent = `£${((sumPay/sumMins)*60).toFixed(2)}/hr`;
+      $('insTotalPay').textContent = `£${sumPay.toFixed(2)}`;
+      $('dsList').innerHTML = dataset.slice(0, 30).map(r => `
+        <div class="log-item">
+          <span><strong>${r.day} ${r.date.slice(5)} ${String(r.hour).padStart(2,'0')}:00</strong> • ${r.vendor}${r.customerArea ? ` → ${r.customerArea}` : ''}</span>
+          <span>£${r.pay.toFixed(2)} (${r.actualTotalMins}m • <strong>£${r.actualHourly}/hr</strong>)</span>
+        </div>
+      `).join('');
+    }
+
+    $('exportCsvBtn').onclick = () => {
+      if (!dataset.length) return alert('No delivered jobs saved yet.');
+      const cols = ['date','year','month','day','hour','peak','vendor','pay','approachMi','offerMi','returnMi','totalMi','estMins','actualShopMins','actualTotalMins','estHourly','actualHourly','customerArea'];
+      const esc = v => `"${String(v ?? '').replace(/"/g,'""')}"`;
+      const csv = [cols.join(','), ...dataset.map(r => cols.map(c => esc(r[c])).join(','))].join('\n');
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([csv], { type:'text/csv;charset=utf-8;' }));
+      a.download = `ridesense-lowestoft-${new Date().toISOString().slice(0,10)}.csv`;
+      a.click();
+    };
+
+    async function handleVoiceInput(rawText) {
+      if (speechTarget === 'customer') {
+        $('custAddrInput').value = rawText; updateCustLink();
+        if (activeJob) { activeJob.custAddr = rawText; localStorage.setItem('rs_active', JSON.stringify(activeJob)); }
+        $('transcript').textContent = `Customer address: "${rawText}"`;
+        speak(`Map ready for ${rawText}.`);
+        return;
+      }
+
+      const text = wordsToNumbers(rawText);
+      $('transcript').textContent = `Heard: "${rawText}"`;
+
+      let spokenMiles = null, workText = text;
+      const mileMatch = workText.match(/(\d+(?:\.\d+)?)\s*(?:miles?|mi\b)/);
+      if (mileMatch) { spokenMiles = parseFloat(mileMatch[1]); workText = workText.replace(mileMatch[0], ' '); }
+
+      let dropQuery = null;
+      const lastTo = workText.match(/^(.*)\b(?:to|towards|too)\s+([a-z0-9\s.-]{2,45})$/i) ||
+                     workText.match(/^(.*)\b2\s+([a-z]{3,}(?:\s+[a-z0-9-]{2,}){0,4})$/i);
+      if (lastTo) {
+        dropQuery = lastTo[2].trim();
+        workText = lastTo[1].trim();
+      }
+
+      let payText = workText.replace(/\b(\d{1,2}):(\d{2})\b/g, '$1.$2');
+      let pay = null;
+      const pm = payText.match(/£?\s*(\d{1,2})\s+(\d{2})\b/) ||
+                 payText.match(/£\s*(\d+(?:\.\d{1,2})?)/) ||
+                 payText.match(/(\d+)\s*(?:pounds?|quid)(?:\s+(\d{1,2}))?/) ||
+                 payText.match(/(\d+\.\d{1,2})/) ||
+                 payText.match(/\b(\d{1,2})\b/);
+      if (pm) {
+        if (pm[2] !== undefined) {
+          const pence = pm[2].length === 1 ? `0${pm[2]}` : pm[2];
+          pay = parseFloat(`${pm[1]}.${pence}`);
+        } else {
+          pay = parseFloat(pm[1]);
+        }
+      }
+
+      if (!pay || (!spokenMiles && !dropQuery)) {
+        $('verdictLabel').textContent = 'RETRY';
+        $('verdictReason').textContent = "Say: Pay + Shop + 'to Street' (or miles).";
+        $('acceptMapBtn').classList.add('hidden');
+        speak("Need pay and either street or miles.");
+        return;
+      }
+
+      const peak = isPeakNow();
+      let vendor = { name:"Lowestoft Shop", lat:null, lon:null, offWait:5, peakWait:12, type:"normal", mapDest:"Lowestoft, UK" };
+      for (const v of VENDORS) { if (v.keys.some(k => workText.includes(k))) { vendor = v; break; } }
+      const waitMins = peak ? vendor.peakWait : vendor.offWait;
+
+      $('verdictLabel').textContent = 'ROUTING...';
+
+      if (gpsWanted && !userGPS) await getOneShotGPS();
+
+      const startSource = userGPS ? 'Live GPS' : (selectedHub !== 'none' ? HUBS[selectedHub].name : '0 mi Off');
+      const fromPos = userGPS || (selectedHub !== 'none' ? HUBS[selectedHub] : null);
+
+      const [appRes, dropGeo] = await Promise.all([
+        (vendor.lat && fromPos) ? getCyclingMiles(fromPos, { lat: vendor.lat, lon: vendor.lon }) : Promise.resolve({ miles: 0, exact: false }),
+        dropQuery ? geocodeLowestoft(dropQuery) : Promise.resolve(null)
+      ]);
+      const approachMiles = appRes.miles;
+
+      let offerMiles = spokenMiles, jobExact = false;
+      if (dropGeo && vendor.lat) {
+        const jobRes = await getCyclingMiles({ lat: vendor.lat, lon: vendor.lon }, dropGeo);
+        jobExact = jobRes.exact;
+        offerMiles = spokenMiles ? Math.max(spokenMiles, jobRes.miles) : jobRes.miles;
+      }
+
+      if (!offerMiles) {
+        $('verdictLabel').textContent = 'RETRY';
+        $('verdictReason').textContent = `Couldn't locate "${dropQuery}". Try adding miles (e.g. 1.7 miles).`;
+        $('acceptMapBtn').classList.add('hidden');
+        speak("Street not found. Say miles as well.");
+        return;
+      }
+
+      const trigger = parseFloat($('returnTrigger').value) || 2.5;
+      const retPen = parseFloat($('defaultDeadhead').value) || 1.0;
+      let deadhead = 0, endZoneText = `Rule (${offerMiles >= trigger ? '+1 mi' : '0 mi'})`;
+
+      if (returnMode === 'forceOut') { deadhead = retPen; endZoneText = `Forced +${retPen} mi`; }
+      else if (returnMode === 'forceIn') { deadhead = 0; endZoneText = `Forced 0 mi`; }
+      else if (dropGeo) {
+        let nearestHub = null, minHubDist = 99;
+        for (const h of Object.values(HUBS)) {
+          const d = straightMiles(dropGeo.lat, dropGeo.lon, h.lat, h.lon);
+          if (d < minHubDist) { minHubDist = d; nearestHub = h; }
+        }
+        if (minHubDist <= 0.75) {
+          deadhead = 0; endZoneText = `📍 ${dropGeo.label} (In ${nearestHub.name})`;
+        } else {
+          const retRes = await getCyclingMiles(dropGeo, nearestHub);
+          deadhead = retRes.miles; endZoneText = `↩️ ${dropGeo.label} (+${deadhead} mi to ${nearestHub.name})`;
+        }
+      } else {
+        deadhead = offerMiles >= trigger ? retPen : 0;
+      }
+
+      const speed = parseFloat($('avgSpeed').value) || 12.0;
+      const buffer = parseFloat($('bufferMins').value) || 4;
+      const minHourly = parseFloat($('minHourly').value) || 12.71;
+      const maxApproach = parseFloat($('maxApproach').value) || 1.5;
+
+      // Always count full approach ride time, trimming only partial kitchen overlap
+      const approachMins = (approachMiles / speed) * 60;
+      const effectiveWait = approachMiles > 0.2 ? Math.max(2, waitMins - approachMins * 0.5) : waitMins;
+      const deliveryRetMins = ((offerMiles + deadhead) / speed) * 60;
+      const totalMins = Math.round(approachMins + effectiveWait + deliveryRetMins + buffer);
+
+      const trueRate = (pay / totalMins) * 60;
+      const minPayNeeded = (minHourly * totalMins) / 60;
+
+      const card = $('verdictCard'); card.classList.remove('take','borderline','skip');
+      let status, spoken;
+      const longAppNote = approachMiles > maxApproach ? ` • Long approach (${approachMiles} mi)` : '';
+
+      if (peak && vendor.type === 'supermarket') {
+        status = 'NO-GO (PEAK)'; card.classList.add('skip');
+        spoken = `Skip! Peak time supermarket at ${vendor.name}.`;
+      } else if (trueRate >= minHourly * 1.12) {
+        status = 'TAKE IT'; card.classList.add('take');
+        spoken = `Take it. ${trueRate.toFixed(2)} an hour. ${approachMiles} to shop, ${offerMiles} job, ${totalMins} minutes total.`;
+      } else if (trueRate >= minHourly) {
+        status = 'BORDERLINE'; card.classList.add('borderline');
+        spoken = `Borderline. ${trueRate.toFixed(2)} an hour. ${totalMins} minutes total.`;
+      } else {
+        status = 'SKIP'; card.classList.add('skip');
+        spoken = `Skip. Only ${trueRate.toFixed(2)} an hour for ${totalMins} minutes. Need ${minPayNeeded.toFixed(2)}.`;
+      }
+
+      $('verdictLabel').textContent = status;
+      $('verdictRate').textContent = `£${trueRate.toFixed(2)}/hr`;
+      $('verdictReason').textContent = `${vendor.name} (~${Math.round(effectiveWait)}m counter wait)${longAppNote} • ${Math.round(approachMins)}m to shop • Min £${minPayNeeded.toFixed(2)}`;
+      $('mPay').textContent = `£${pay.toFixed(2)} (${startSource})`;
+      $('mMiles').textContent = `${(appRes.exact || jobExact) ? '🛣️' : '📐'} ${approachMiles} + ${offerMiles} + ${deadhead} mi`;
+      $('mTime').textContent = `${totalMins} mins`;
+      $('mEndZone').textContent = endZoneText;
+
+      lastOffer = {
+        vendorName: vendor.name, pay, mapDest: vendor.mapDest,
+        approachMiles, offerMiles, deadhead, estMins: totalMins, estHourly: trueRate, isPeak: peak,
+        dropLabel: dropGeo ? dropGeo.label : (dropQuery || '')
+      };
+      $('acceptMapBtn').href = bikeMapUrl(vendor.mapDest);
+      $('acceptMapBtn').classList.remove('hidden');
+      speak(spoken);
+    }
+
+    function setMode(m) {
+      returnMode = m;
+      $('modeAuto').classList.toggle('active', m==='auto');
+      $('modeForceOut').classList.toggle('active', m==='forceOut');
+      $('modeForceIn').classList.toggle('active', m==='forceIn');
+    }
+    $('modeAuto').onclick = () => setMode('auto'); $('modeForceOut').onclick = () => setMode('forceOut'); $('modeForceIn').onclick = () => setMode('forceIn');
+
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    let recognition = null, listening = false;
+    if (SpeechRec) {
+      recognition = new SpeechRec();
+      recognition.lang = 'en-GB';
+      recognition.interimResults = false;
+      recognition.maxAlternatives = 1;
+      recognition.onstart = () => {
+        listening = true; $('micBtn').classList.add('listening'); $('sayGuide').classList.add('active');
+        $('sayTitle').textContent = speechTarget === 'customer' ? '🔴 SAY CUSTOMER STREET OR POSTCODE' : '🔴 SAY: PAY • SHOP • "TO STREET"';
+        $('micTitle').textContent = '🎧 LISTENING...';
+      };
+      recognition.onend = () => {
+        listening = false; $('micBtn').classList.remove('listening'); $('sayGuide').classList.remove('active');
+        $('sayTitle').textContent = 'Speak 3 Parts (No Miles Needed!)'; $('micTitle').textContent = '🎙️ TAP & SPEAK OFFER';
+      };
+      recognition.onerror = e => { listening = false; $('transcript').textContent = `Mic error: ${e.error}`; };
+      recognition.onresult = e => handleVoiceInput(e.results[0][0].transcript);
+    }
+
+    function startMic(target) {
+      speechTarget = target;
+      if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+      if (!recognition) { $('transcript').textContent = 'Voice requires Android Chrome over HTTPS.'; return; }
+      try {
+        if (listening) recognition.stop();
+        else recognition.start();
+      } catch {
+        listening = false;
+        try { recognition.abort(); } catch {}
+      }
+    }
+
+    $('micBtn').onclick = () => startMic('offer');
+    $('speakCustBtn').onclick = () => startMic('customer');
+    $('testBtn').onclick = () => { speechTarget = 'offer'; handleVoiceInput($('manualText').value); };
+
+    updateShiftUI(); renderActiveJob(); renderDataset();
+  </script>
+</body>
+</html>
