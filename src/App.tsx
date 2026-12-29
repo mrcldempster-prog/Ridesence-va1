@@ -107,6 +107,7 @@ export default function App() {
     loadGpsWanted() ? 'locating' : 'off'
   );
   const [userGPS, setUserGPS] = useState<LatLon | null>(null);
+  const [hubOverridden, setHubOverridden] = useState<boolean>(false);
   const [peakOverride, setPeakOverride] = useState<PeakOverride>('auto');
   const [returnMode, setReturnMode] = useState<ReturnMode>('auto');
   const [nowTs, setNowTs] = useState<number>(() => Date.now());
@@ -149,6 +150,8 @@ export default function App() {
   const userGpsRef = useRef<LatLon | null>(userGPS);
   const selectedHubRef = useRef<HubKey>(selectedHub);
   const gpsWantedRef = useRef<boolean>(gpsWanted);
+  const hubOverriddenRef = useRef<boolean>(hubOverridden);
+  const lastGpsAccuracyRef = useRef<number>(Infinity);
   const returnModeRef = useRef<ReturnMode>(returnMode);
   const peakOverrideRef = useRef<PeakOverride>(peakOverride);
   const settingsRef = useRef<RideSettings>(settings);
@@ -158,6 +161,7 @@ export default function App() {
   userGpsRef.current = userGPS;
   selectedHubRef.current = selectedHub;
   gpsWantedRef.current = gpsWanted;
+  hubOverriddenRef.current = hubOverridden;
   returnModeRef.current = returnMode;
   peakOverrideRef.current = peakOverride;
   settingsRef.current = settings;
@@ -256,17 +260,30 @@ export default function App() {
     setGpsStatus('locating');
     gpsWatchRef.current = navigator.geolocation.watchPosition(
       (pos) => {
+        const acc = Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : 999;
+        // Skip wildly coarse cell-tower jumps if we already have a sharp GPS fix
+        if (userGpsRef.current && acc > 300 && lastGpsAccuracyRef.current <= 150) {
+          return;
+        }
+        lastGpsAccuracyRef.current = acc;
         const coords = { lat: pos.coords.latitude, lon: pos.coords.longitude };
         setUserGPS(coords);
         setGpsStatus('on');
-        const nearest = getNearestHubKey(coords);
-        setSelectedHub(nearest);
-        saveHub(nearest);
+        if (!hubOverriddenRef.current) {
+          const nearest = getNearestHubKey(coords);
+          setSelectedHub(nearest);
+          saveHub(nearest);
+        }
       },
-      () => {
-        setGpsStatus('denied');
+      (err) => {
+        // Only permission denied (code 1) truly disables GPS; keep last good fix on indoor timeouts
+        if (err && err.code === 1) {
+          setGpsStatus('denied');
+        } else if (!userGpsRef.current) {
+          setGpsStatus('locating');
+        }
       },
-      { enableHighAccuracy: true, maximumAge: 15000 }
+      { enableHighAccuracy: true, maximumAge: 15000, timeout: 15000 }
     );
   }, [stopGpsWatch]);
 
@@ -282,6 +299,12 @@ export default function App() {
       if (!navigator.geolocation) return resolve(null);
       navigator.geolocation.getCurrentPosition(
         (pos) => {
+          const acc = Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : 999;
+          if (userGpsRef.current && acc > 300 && lastGpsAccuracyRef.current <= 150) {
+            resolve(userGpsRef.current);
+            return;
+          }
+          lastGpsAccuracyRef.current = acc;
           const coords = { lat: pos.coords.latitude, lon: pos.coords.longitude };
           setUserGPS(coords);
           setGpsStatus('on');
@@ -297,10 +320,13 @@ export default function App() {
     if (gpsWanted) {
       stopGpsWatch();
       setUserGPS(null);
+      lastGpsAccuracyRef.current = Infinity;
+      setHubOverridden(false);
       setGpsWanted(false);
       setGpsStatus('off');
       saveGpsWanted(false);
     } else {
+      setHubOverridden(false);
       setGpsWanted(true);
       saveGpsWanted(true);
     }
@@ -317,6 +343,10 @@ export default function App() {
   const handleSelectHub = (hub: HubKey) => {
     setSelectedHub(hub);
     saveHub(hub);
+    if (gpsWanted) {
+      setHubOverridden(true);
+      setTranscript(hub === 'none' ? 'Approach set to 0 mi (manual override).' : `Start area locked to ${HUBS[hub].name}.`);
+    }
   };
 
   const handleUpdateSetting = <K extends keyof RideSettings>(key: K, value: RideSettings[K]) => {
@@ -367,8 +397,8 @@ export default function App() {
         showAccept: false,
       }));
 
-      let pos = userGpsRef.current;
-      if (gpsWantedRef.current && !pos) {
+      let pos = hubOverriddenRef.current ? null : userGpsRef.current;
+      if (gpsWantedRef.current && !hubOverriddenRef.current && !pos) {
         pos = await getOneShotGPS();
       }
 
@@ -649,8 +679,9 @@ export default function App() {
   const shiftRate = shiftHrs > 0 && shiftStats.earned > 0 ? shiftStats.earned / shiftHrs : 0;
 
   const nearestHubName = selectedHub === 'none' ? '0 mi Off' : HUBS[selectedHub].name;
-  const liveStartText =
-    gpsStatus === 'on'
+  const liveStartText = hubOverridden
+    ? `Override: ${nearestHubName}`
+    : gpsStatus === 'on'
       ? `Live GPS (${nearestHubName})`
       : gpsStatus === 'locating'
         ? `Locating… (${nearestHubName})`
@@ -694,7 +725,7 @@ export default function App() {
             <Zap className="w-4 h-4 text-[#22c55e] shrink-0" />
             <span>RideSense</span>
             <span className="font-mono text-[11px] sm:text-xs font-bold text-[#22c55e] tracking-normal ml-0.5">
-              v2.5
+              v2.7
             </span>
           </div>
 

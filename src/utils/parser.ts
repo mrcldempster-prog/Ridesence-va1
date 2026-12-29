@@ -105,18 +105,42 @@ export function parseOfferTranscript(rawText: string): ParsedOfferInput {
 
   if (pay === null) {
     const payText = workText.replace(/\b(\d{1,2}):(\d{2})\b/g, '$1.$2');
-    const pm =
-      payText.match(/(\d{1,2})\s+(\d{2})\b/) ||
-      payText.match(/(\d+\.\d{1,2})/) ||
-      payText.match(/\b(\d{1,2})\b/);
+    // Android Chrome en-GB often hears "four ten" / "four fifty" as "for 10" / "for 50"
+    const forHomophone = payText.match(
+      /\bfor\s+(0[1-9]|[1-9]\d)(?!\s*(?:miles?|mi\b|mins?|minutes?|pounds?|quid|p\b|pence))\b/i
+    );
+    if (forHomophone) {
+      pay = parseFloat(`4.${forHomophone[1]}`);
+      workText = workText.replace(forHomophone[0], ' ').replace(/\s+/g, ' ').trim();
+    } else {
+      const pm =
+        payText.match(/(\d{1,2})\s+(\d{2})\b/) ||
+        payText.match(/(\d+\.\d{1,2})/) ||
+        payText.match(/\b(\d{1,2})\b/);
 
-    if (pm) {
-      if (pm[2] !== undefined) {
-        const pence = pm[2].length === 1 ? `0${pm[2]}` : pm[2];
-        pay = parseFloat(`${pm[1]}.${pence}`);
-      } else {
-        pay = parseFloat(pm[1]);
+      if (pm) {
+        if (pm[2] !== undefined) {
+          const pence = pm[2].length === 1 ? `0${pm[2]}` : pm[2];
+          pay = parseFloat(`${pm[1]}.${pence}`);
+        } else {
+          pay = parseFloat(pm[1]);
+        }
       }
+    }
+  }
+
+  // Handle trailing pay spoken after the street without a £ sign (e.g. "McDonald's to Yarmouth Road 5.80")
+  if (pay === null && dropQuery) {
+    const trailingPay =
+      dropQuery.match(/^(.*?)\s+(\d{1,2})\s+(\d{2})$/) ||
+      dropQuery.match(/^(.*?)\s+(\d{1,2}\.\d{1,2})$/);
+    if (trailingPay && trailingPay[1].trim().length >= 2) {
+      if (trailingPay[3] !== undefined) {
+        pay = parseFloat(`${trailingPay[2]}.${trailingPay[3]}`);
+      } else {
+        pay = parseFloat(trailingPay[2]);
+      }
+      dropQuery = trailingPay[1].trim();
     }
   }
 
@@ -187,10 +211,12 @@ export function resolveVendor(workText: string, fromPos: LatLon | null): Vendor 
 export function getCalibratedWaitMins(
   vendor: Vendor,
   peak: boolean,
-  dataset: DatasetEntry[] = []
+  dataset: DatasetEntry[] = [],
+  avgSpeed = 12.0
 ): { waitMins: number; learned: boolean; samples: number } {
   const defaultWait = peak ? vendor.peakWait : vendor.offWait;
   const targetPeakLabel = peak ? 'Peak' : 'Off-Peak';
+  const speed = avgSpeed > 0 ? avgSpeed : 12.0;
   const matching = dataset
     .filter(
       (r) =>
@@ -206,9 +232,15 @@ export function getCalibratedWaitMins(
     return { waitMins: defaultWait, learned: false, samples: matching.length };
   }
 
-  const avgActual = matching.reduce((sum, r) => sum + (r.actualShopMins ?? 0), 0) / matching.length;
+  // Subtract each ride's cycling approach time so we learn true counter wait without double-counting approach
+  const avgCounterWait =
+    matching.reduce((sum, r) => {
+      const estAppMins = ((r.approachMi || 0) / speed) * 60;
+      const counterWait = Math.max(1, (r.actualShopMins ?? 0) - estAppMins);
+      return sum + counterWait;
+    }, 0) / matching.length;
   // Blend rider's real history (70%) with baseline estimate (30%) for stability
-  const blended = Math.max(2, Math.round(avgActual * 0.7 + defaultWait * 0.3));
+  const blended = Math.max(2, Math.round(avgCounterWait * 0.7 + defaultWait * 0.3));
   return { waitMins: blended, learned: true, samples: matching.length };
 }
 
@@ -246,7 +278,8 @@ export async function evaluateOffer(params: {
   const { waitMins, learned: waitLearned, samples: waitSamples } = getCalibratedWaitMins(
     vendor,
     peak,
-    dataset
+    dataset,
+    settings.avgSpeed || 12.0
   );
 
   const [appRes, dropGeo] = await Promise.all([

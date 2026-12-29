@@ -128,7 +128,7 @@ export async function getCyclingMiles(from: LatLon, to: LatLon): Promise<RouteRe
   }
 
   return {
-    miles: +(straightMiles(from.lat, from.lon, to.lat, to.lon) * 1.45).toFixed(2),
+    miles: +(straightMiles(from.lat, from.lon, to.lat, to.lon) * 1.25).toFixed(2),
     exact: false,
     source: 'Est',
   };
