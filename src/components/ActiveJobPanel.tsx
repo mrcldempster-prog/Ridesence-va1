@@ -46,11 +46,11 @@ export function ActiveJobPanel({
     : '';
 
   return (
-    <section className="rounded-2xl border-2 border-[#38bdf8] bg-[#0e192d] p-4 flex flex-col gap-3">
+    <section className="rounded-2xl border-2 border-[#38bdf8] bg-[#111c24] p-4 flex flex-col gap-3">
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-2 min-w-0">
           <Bike className="w-5 h-5 text-[#38bdf8] shrink-0" />
-          <h2 className="font-bold text-[15px] text-slate-50 truncate">
+          <h2 className="font-bold text-[15px] text-zinc-100 truncate">
             {job.vendorName} · £{job.pay.toFixed(2)}
           </h2>
         </div>
@@ -64,7 +64,7 @@ export function ActiveJobPanel({
           href={bikeMapUrl(job.mapDest)}
           target="_blank"
           rel="noopener noreferrer"
-          className="min-h-[46px] px-3 py-2.5 rounded-xl bg-[#38bdf8] text-[#041d2e] font-bold text-sm flex items-center justify-center gap-1.5 whitespace-nowrap active:scale-[0.98] transition-transform"
+          className="min-h-[48px] px-3 py-2.5 rounded-xl bg-[#38bdf8] text-[#041d2e] font-bold text-sm flex items-center justify-center gap-1.5 whitespace-nowrap active:scale-[0.98] transition-transform"
         >
           <Navigation className="w-4 h-4 shrink-0" />
           <span>Map to shop</span>
@@ -73,11 +73,15 @@ export function ActiveJobPanel({
         <button
           type="button"
           onClick={onGotFood}
-          className="min-h-[46px] px-3 py-2.5 rounded-xl bg-[#a855f7] text-[#1a0530] font-bold text-sm flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer active:scale-[0.98] transition-transform"
+          className={`min-h-[48px] px-3 py-2.5 rounded-xl font-bold text-sm flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer active:scale-[0.98] transition-colors ${
+            pickedMins !== null
+              ? 'bg-[#0f1f16] border border-[#22c55e] text-emerald-200'
+              : 'bg-[#f59e0b] text-[#241402]'
+          }`}
         >
           {pickedMins !== null ? (
             <>
-              <Check className="w-4 h-4 shrink-0" />
+              <Check className="w-4 h-4 text-[#22c55e] shrink-0" />
               <span>Got food ({pickedMins}m)</span>
             </>
           ) : (
@@ -93,9 +97,9 @@ export function ActiveJobPanel({
         <button
           type="button"
           onClick={onSpeakCustomer}
-          className="min-h-[46px] px-3 py-2.5 rounded-xl bg-[#f59e0b] text-[#241402] font-bold text-sm flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer active:scale-[0.98] transition-transform"
+          className="min-h-[46px] px-3 py-2.5 rounded-xl bg-[#24272e] border border-[#3a3f4a] text-zinc-100 font-bold text-sm flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer active:scale-[0.98] transition-colors hover:bg-[#2c3038]"
         >
-          <Mic className="w-4 h-4 shrink-0" />
+          <Mic className="w-4 h-4 text-zinc-300 shrink-0" />
           <span>Customer addr</span>
         </button>
 
@@ -113,7 +117,7 @@ export function ActiveJobPanel({
           <button
             type="button"
             disabled
-            className="min-h-[46px] px-3 py-2.5 rounded-xl bg-[#121928] border border-[#23304a] text-slate-500 font-bold text-sm flex items-center justify-center gap-1.5 whitespace-nowrap cursor-not-allowed"
+            className="min-h-[46px] px-3 py-2.5 rounded-xl bg-[#1a1c20] border border-[#2c3038] text-zinc-500 font-bold text-sm flex items-center justify-center gap-1.5 whitespace-nowrap cursor-not-allowed"
           >
             <MapPin className="w-4 h-4 shrink-0" />
             <span>Map customer</span>
@@ -127,14 +131,14 @@ export function ActiveJobPanel({
         onChange={(e) => onCustAddrChange(e.target.value)}
         placeholder="Customer street or postcode (auto-filled)"
         aria-label="Customer street or postcode"
-        className="w-full min-h-[44px] rounded-xl bg-[#090d16] border border-[#23304a] px-3 py-2 text-sm font-medium text-slate-50 placeholder:text-slate-500 focus:outline-none focus:border-[#38bdf8]"
+        className="w-full min-h-[44px] rounded-xl bg-[#14161a] border border-[#2c3038] px-3 py-2 text-sm font-medium text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-[#38bdf8]"
       />
 
-      <div className="grid grid-cols-2 gap-2">
+      <div className="flex flex-col gap-2">
         <button
           type="button"
           onClick={onDelivered}
-          className="min-h-[46px] px-3 py-2.5 rounded-xl bg-[#22c55e] text-[#04210f] font-bold text-sm flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer active:scale-[0.98] transition-transform"
+          className="w-full min-h-[52px] px-4 py-3 rounded-xl bg-[#22c55e] text-[#041d0e] font-extrabold text-[15px] flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer active:scale-[0.98] transition-transform"
         >
           <Flag className="w-4 h-4 shrink-0" />
           <span className="tabular-nums">Delivered (+£{job.pay.toFixed(2)})</span>
@@ -150,14 +154,14 @@ export function ActiveJobPanel({
               setConfirmCancel(true);
             }
           }}
-          className={`min-h-[46px] px-3 py-2.5 rounded-xl border font-bold text-sm flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer active:scale-[0.98] transition-colors ${
+          className={`w-full min-h-[40px] px-3 py-2 rounded-xl border font-bold text-xs flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
             confirmCancel
               ? 'bg-[#ef4444] border-[#ef4444] text-white'
-              : 'bg-[#261620] border-[#ef4444]/40 text-red-300'
+              : 'bg-transparent border-[#2c3038] text-zinc-400 hover:text-red-300 hover:border-[#ef4444]/50'
           }`}
         >
-          <X className="w-4 h-4 shrink-0" />
-          <span>{confirmCancel ? 'Tap to confirm' : 'Cancel'}</span>
+          <X className="w-3.5 h-3.5 shrink-0" />
+          <span>{confirmCancel ? 'Tap again to cancel job' : 'Cancel job'}</span>
         </button>
       </div>
     </section>

@@ -4,10 +4,10 @@
 @theme {
   --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
-  --color-canvas: #090d16;
-  --color-surface: #121928;
-  --color-surface-elevated: #0e1626;
-  --color-line: #23304a;
+  --color-canvas: #111214;
+  --color-surface: #1a1c20;
+  --color-surface-elevated: #14161a;
+  --color-line: #2c3038;
   --color-rider-green: #22c55e;
   --color-rider-amber: #f59e0b;
   --color-rider-red: #ef4444;
@@ -17,7 +17,7 @@
 @layer base {
   html {
     background-color: var(--color-canvas);
-    color: #f8fafc;
+    color: #f4f4f5;
     font-family: var(--font-sans);
     -webkit-tap-highlight-color: transparent;
   }

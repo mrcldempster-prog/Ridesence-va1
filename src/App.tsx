@@ -1,12 +1,14 @@
 import {
-  ArrowRight,
   LocateFixed,
   Lock,
+  MapPin,
   Mic,
   MicOff,
+  Navigation,
   RotateCcw,
   SlidersHorizontal,
   Sun,
+  X,
   Zap,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -15,7 +17,7 @@ import { DatasetPanel } from './components/DatasetPanel';
 import { OfflineBanner, PWAUpdateBanner } from './components/PWAInstallButton';
 import { SettingsPanel } from './components/SettingsPanel';
 import { VerdictCard } from './components/VerdictCard';
-import { HUBS } from './data/lowestoft';
+import { HUBS, LOCAL_STREETS } from './data/lowestoft';
 import type {
   ActiveJob,
   DatasetEntry,
@@ -33,10 +35,12 @@ import {
   evaluateOffer,
   formatLocalDate,
   getNearestHubKey,
+  getRepositionAdvice,
   isPeakTime,
   isScheduledPeakWindow,
   parseOfferTranscript,
   speakText,
+  type RepositionAdvice,
 } from './utils/parser';
 import { runApiDiagnostics } from './utils/routing';
 import {
@@ -123,6 +127,7 @@ export default function App() {
   const [showAdvancedSettings, setShowAdvancedSettings] = useState<boolean>(false);
   const [wakeLockOn, setWakeLockOn] = useState<boolean>(false);
   const [confirmReset, setConfirmReset] = useState<boolean>(false);
+  const [repositionAdvice, setRepositionAdvice] = useState<RepositionAdvice | null>(null);
 
   const [verdict, setVerdict] = useState<VerdictDisplay>(() => {
     const initial = loadSettings();
@@ -349,6 +354,18 @@ export default function App() {
     }
   };
 
+  const handleClearHubOverride = () => {
+    setHubOverridden(false);
+    if (userGpsRef.current) {
+      const nearest = getNearestHubKey(userGpsRef.current);
+      setSelectedHub(nearest);
+      saveHub(nearest);
+      setTranscript(`Back to live GPS (${HUBS[nearest].name}).`);
+    } else {
+      setTranscript('Back to live GPS.');
+    }
+  };
+
   const handleUpdateSetting = <K extends keyof RideSettings>(key: K, value: RideSettings[K]) => {
     setSettings((prev) => ({ ...prev, [key]: value }));
     saveSetting(key, value);
@@ -369,6 +386,7 @@ export default function App() {
       }
 
       setTranscript(`Heard: "${rawText}"`);
+      setRepositionAdvice(null);
       const parsed = parseOfferTranscript(rawText);
       const currentSettings = settingsRef.current;
 
@@ -513,6 +531,7 @@ export default function App() {
     };
     setActiveJob(job);
     saveActiveJob(job);
+    setRepositionAdvice(null);
     if (!shiftStats.start) {
       const updatedShift: ShiftStats = { ...shiftStats, start: now };
       setShiftStats(updatedShift);
@@ -581,7 +600,33 @@ export default function App() {
     const nextDataset = [entry, ...dataset];
     setDataset(nextDataset);
     saveDataset(nextDataset);
-    speakText(`Delivered and logged. Real rate ${actualHourly.toFixed(2)} an hour.`);
+
+    // Check finishing position (live GPS preferred, else match local street name) for hub guidance
+    let finishPos: LatLon | null = !hubOverriddenRef.current ? userGpsRef.current : null;
+    if (!finishPos) {
+      const areaKey = `${activeJob.custAddr || ''} ${activeJob.dropLabel || ''}`
+        .toLowerCase()
+        .replace(/['’]/g, '')
+        .trim();
+      for (const [k, pt] of Object.entries(LOCAL_STREETS)) {
+        if (areaKey.includes(k)) {
+          finishPos = pt;
+          break;
+        }
+      }
+    }
+
+    const advice = finishPos ? getRepositionAdvice(finishPos) : null;
+    setRepositionAdvice(advice);
+    if (advice) {
+      const moveSpeech =
+        advice.action === 'stay'
+          ? `Stay near ${advice.hubName}.`
+          : `Head back to ${advice.hubName}, about ${advice.miles.toFixed(1)} miles.`;
+      speakText(`Delivered and logged. Real rate ${actualHourly.toFixed(2)} an hour. ${moveSpeech}`);
+    } else {
+      speakText(`Delivered and logged. Real rate ${actualHourly.toFixed(2)} an hour.`);
+    }
 
     setActiveJob(null);
     saveActiveJob(null);
@@ -718,14 +763,14 @@ export default function App() {
     : `${isPeak ? 'Peak now' : 'Off-peak'}${peakOverride === 'auto' ? '' : ' (M)'}`;
 
   return (
-    <div className="min-h-screen bg-[#090d16] text-slate-50">
+    <div className="min-h-screen bg-[#111214] text-zinc-100">
       <div className="mx-auto w-full max-w-md lg:max-w-5xl px-3 sm:px-4 py-3 pb-10 flex flex-col gap-3">
         <header className="flex items-center justify-between gap-2 py-1 min-w-0">
           <div className="flex items-center gap-1 font-extrabold text-[15px] sm:text-lg tracking-tight whitespace-nowrap shrink-0">
             <Zap className="w-4 h-4 text-[#22c55e] shrink-0" />
             <span>RideSense</span>
             <span className="font-mono text-[11px] sm:text-xs font-bold text-[#22c55e] tracking-normal ml-0.5">
-              v2.8
+              v2.13
             </span>
           </div>
 
@@ -733,10 +778,12 @@ export default function App() {
             <button
               type="button"
               onClick={handleToggleGps}
-              className={`min-h-[38px] px-2.5 sm:px-3 py-1.5 rounded-xl border text-[11px] sm:text-xs font-bold flex items-center gap-1 sm:gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
+              className={`min-h-[40px] px-2.5 sm:px-3 py-1.5 rounded-xl border text-[11px] sm:text-xs font-bold flex items-center gap-1 sm:gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
                 gpsStatus === 'on'
-                  ? 'border-[#38bdf8] bg-[#38bdf8]/15 text-[#bae6fd]'
-                  : 'border-[#23304a] bg-[#121928] text-slate-300'
+                  ? 'border-[#38bdf8] bg-[#38bdf8]/15 text-sky-200'
+                  : gpsStatus === 'denied'
+                    ? 'border-[#ef4444]/60 bg-[#241214] text-red-200'
+                    : 'border-[#2c3038] bg-[#1a1c20] text-zinc-300'
               }`}
             >
               <LocateFixed className="w-3.5 h-3.5 shrink-0" />
@@ -746,10 +793,10 @@ export default function App() {
             <button
               type="button"
               onClick={handleCyclePeak}
-              className={`min-h-[38px] px-2.5 sm:px-3 py-1.5 rounded-xl border text-[11px] sm:text-xs font-bold flex items-center gap-1 whitespace-nowrap cursor-pointer transition-colors ${
+              className={`min-h-[40px] px-2.5 sm:px-3 py-1.5 rounded-xl border text-[11px] sm:text-xs font-bold flex items-center gap-1 whitespace-nowrap cursor-pointer transition-colors ${
                 isPeak
-                  ? 'border-[#ef4444] bg-[#ef4444]/15 text-red-200'
-                  : 'border-[#22c55e] bg-[#22c55e]/15 text-emerald-200'
+                  ? 'border-[#f59e0b] bg-[#f59e0b]/15 text-amber-200'
+                  : 'border-[#2c3038] bg-[#1a1c20] text-zinc-300'
               }`}
             >
               {peakLocked && <Lock className="w-3 h-3 shrink-0" />}
@@ -761,8 +808,8 @@ export default function App() {
         <PWAUpdateBanner />
         <OfflineBanner />
 
-        <div className="rounded-xl bg-[#0e1626] border border-[#23304a] px-3 py-2 flex items-center justify-between gap-2">
-          <div className="text-[12.5px] sm:text-[13px] font-bold text-slate-200 tabular-nums truncate">
+        <div className="rounded-xl bg-[#1a1c20] border border-[#2c3038] px-3 py-2 flex items-center justify-between gap-2">
+          <div className="text-[12.5px] sm:text-[13px] font-bold text-zinc-200 tabular-nums truncate">
             <strong className="text-[#22c55e]">£{shiftStats.earned.toFixed(2)}</strong>
             {' · '}
             {shiftStats.jobs} {shiftStats.jobs === 1 ? 'job' : 'jobs'}
@@ -774,10 +821,10 @@ export default function App() {
           <button
             type="button"
             onClick={handleResetShift}
-            className={`min-h-[36px] px-2.5 py-1.5 rounded-lg border text-xs font-bold flex items-center gap-1 whitespace-nowrap cursor-pointer transition-colors shrink-0 ${
+            className={`min-h-[38px] px-2.5 py-1.5 rounded-lg border text-xs font-bold flex items-center gap-1 whitespace-nowrap cursor-pointer transition-colors shrink-0 ${
               confirmReset
                 ? 'bg-[#ef4444] border-[#ef4444] text-white'
-                : 'bg-[#1c273d] border-[#23304a] text-slate-200 hover:bg-[#24324d]'
+                : 'bg-[#24272e] border-[#2c3038] text-zinc-200 hover:bg-[#2c3038]'
             }`}
           >
             <RotateCcw className="w-3 h-3 shrink-0" />
@@ -799,69 +846,108 @@ export default function App() {
               />
             )}
 
+            {repositionAdvice && (
+              <section
+                className={`rounded-2xl border-2 px-4 py-3 flex items-center justify-between gap-3 ${
+                  repositionAdvice.action === 'stay'
+                    ? 'border-[#22c55e] bg-[#0f1f16]'
+                    : 'border-[#f59e0b] bg-[#211a0d]'
+                }`}
+              >
+                <div className="min-w-0">
+                  <div
+                    className={`text-sm font-extrabold flex items-center gap-1.5 ${
+                      repositionAdvice.action === 'stay' ? 'text-[#22c55e]' : 'text-[#f59e0b]'
+                    }`}
+                  >
+                    <MapPin className="w-4 h-4 shrink-0" />
+                    <span className="truncate">
+                      {repositionAdvice.action === 'stay'
+                        ? `Stay near ${repositionAdvice.hubName}`
+                        : `Head to ${repositionAdvice.hubName}`}
+                    </span>
+                  </div>
+                  <div className="text-xs text-zinc-300 mt-0.5 tabular-nums">
+                    {repositionAdvice.action === 'stay'
+                      ? `In hub zone (${repositionAdvice.miles.toFixed(2)} mi away)`
+                      : `~${repositionAdvice.miles.toFixed(2)} mi back to nearest busy zone`}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {repositionAdvice.action === 'move' && (
+                    <a
+                      href={repositionAdvice.mapUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="min-h-[40px] px-3 rounded-xl bg-[#f59e0b] text-[#241402] text-xs font-extrabold flex items-center gap-1 whitespace-nowrap"
+                    >
+                      <Navigation className="w-3.5 h-3.5 shrink-0" />
+                      <span>Map</span>
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setRepositionAdvice(null)}
+                    aria-label="Dismiss hub tip"
+                    className="min-w-[40px] min-h-[40px] rounded-xl bg-[#14161a] border border-[#2c3038] text-zinc-300 flex items-center justify-center cursor-pointer hover:text-zinc-50"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </section>
+            )}
+
             <div ref={verdictRef} className="scroll-mt-3">
               <VerdictCard verdict={displayVerdict} onAccept={handleAcceptOffer} />
             </div>
 
-            <div
-              className={`rounded-2xl border-2 px-3 py-2.5 text-center transition-colors ${
-                listening
-                  ? 'border-[#ef4444] bg-[#ef4444]/15'
-                  : 'border-[#23304a] bg-[#0f172a]'
-              }`}
-            >
-              <div className="text-[11px] font-bold tracking-wide text-slate-400 mb-2">
+            <div className="flex flex-col gap-2">
+              <div
+                className={`text-center text-xs font-semibold rounded-xl px-3 py-1.5 transition-colors ${
+                  listening
+                    ? 'bg-[#241214] border border-[#ef4444] text-red-200'
+                    : 'text-zinc-400'
+                }`}
+              >
                 {listening
                   ? activeSpeechTarget === 'customer'
-                    ? 'Say customer street or postcode'
-                    : 'Say: pay · shop · "to street"'
-                  : 'Speak 3 parts (no miles needed)'}
+                    ? 'Listening: say customer street or postcode'
+                    : 'Listening: pay · shop · "to street"'
+                  : 'Speak: Pay (£) · Shop · "to street"'}
               </div>
-              <div className="flex items-center justify-center gap-1.5 flex-wrap text-xs font-bold text-slate-100">
-                <span className="px-2.5 py-1 rounded-lg bg-[#1a253b] border border-[#33466b]">
-                  1. Pay (£)
-                </span>
-                <ArrowRight className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-                <span className="px-2.5 py-1 rounded-lg bg-[#1a253b] border border-[#33466b]">
-                  2. Shop
-                </span>
-                <ArrowRight className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-                <span className="px-2.5 py-1 rounded-lg bg-[#1a253b] border border-[#38bdf8] text-[#bae6fd]">
-                  3. to street
-                </span>
-              </div>
-            </div>
 
-            <button
-              type="button"
-              onClick={() => startMic('offer')}
-              className={`w-full min-h-[96px] rounded-2xl px-4 py-4 font-extrabold text-lg flex flex-col items-center justify-center gap-1 cursor-pointer active:scale-[0.99] transition-all ${
-                listening
-                  ? 'bg-gradient-to-br from-[#ef4444] to-[#dc2626] text-white'
-                  : 'bg-gradient-to-br from-[#22c55e] to-[#16a34a] text-[#04210f]'
-              }`}
-            >
-              <span className="flex items-center gap-2">
-                {listening ? (
-                  <MicOff className="w-5 h-5 shrink-0" />
-                ) : (
-                  <Mic className="w-5 h-5 shrink-0" />
-                )}
-                <span>{listening ? 'Listening...' : 'Tap & speak offer'}</span>
-              </span>
-              <span className="text-xs font-semibold opacity-90">
-                e.g. &ldquo;5.30 McDonald&rsquo;s Kirkley to Cambridge Road&rdquo;
-              </span>
-            </button>
+              <button
+                type="button"
+                onClick={() => startMic('offer')}
+                className={`w-full min-h-[88px] rounded-2xl px-4 py-4 font-extrabold text-lg flex flex-col items-center justify-center gap-1 cursor-pointer active:scale-[0.99] transition-all ${
+                  listening
+                    ? 'bg-[#ef4444] text-white'
+                    : 'bg-[#22c55e] text-[#041d0e]'
+                }`}
+              >
+                <span className="flex items-center gap-2">
+                  {listening ? (
+                    <MicOff className="w-5 h-5 shrink-0" />
+                  ) : (
+                    <Mic className="w-5 h-5 shrink-0" />
+                  )}
+                  <span>{listening ? 'Listening...' : 'Tap & speak offer'}</span>
+                </span>
+                <span className="text-xs font-semibold opacity-85">
+                  e.g. &ldquo;5.30 McDonald&rsquo;s Kirkley to Cambridge Road&rdquo;
+                </span>
+              </button>
+            </div>
 
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={handleToggleWakeLock}
-                className={`flex-1 min-h-[42px] px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
+                className={`flex-1 min-h-[44px] px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
                   wakeLockOn
                     ? 'border-[#f59e0b] bg-[#f59e0b]/15 text-amber-200'
-                    : 'border-[#23304a] bg-[#121928] text-slate-300'
+                    : 'border-[#2c3038] bg-[#1a1c20] text-zinc-300'
                 }`}
               >
                 <Sun className="w-3.5 h-3.5 shrink-0" />
@@ -871,10 +957,10 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setShowAdvancedSettings((prev) => !prev)}
-                className={`lg:hidden flex-1 min-h-[42px] px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
+                className={`lg:hidden flex-1 min-h-[44px] px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
                   showAdvancedSettings
-                    ? 'border-[#38bdf8] bg-[#38bdf8]/15 text-slate-50'
-                    : 'border-[#23304a] bg-[#121928] text-slate-300'
+                    ? 'border-[#38bdf8] bg-[#38bdf8]/15 text-zinc-50'
+                    : 'border-[#2c3038] bg-[#1a1c20] text-zinc-300'
                 }`}
               >
                 <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
@@ -882,33 +968,8 @@ export default function App() {
               </button>
             </div>
 
-            {showAdvancedSettings && (
-              <form
-                className="lg:hidden flex gap-2"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  handleRunManualTest();
-                }}
-              >
-                <input
-                  type="text"
-                  value={manualText}
-                  onChange={(e) => setManualText(e.target.value)}
-                  placeholder="e.g. 5.30 McDonald's Kirkley to Cambridge Road"
-                  aria-label="Quick offer input"
-                  className="flex-1 min-w-0 min-h-[44px] rounded-xl bg-[#121928] border border-[#23304a] px-3 py-2 text-sm font-medium text-slate-50 placeholder:text-slate-500 focus:outline-none focus:border-[#38bdf8]"
-                />
-                <button
-                  type="submit"
-                  className="min-h-[44px] px-4 rounded-xl bg-[#38bdf8] text-[#041d2e] text-xs font-extrabold whitespace-nowrap cursor-pointer"
-                >
-                  Check
-                </button>
-              </form>
-            )}
-
             {transcript && (
-              <p className="text-xs text-slate-400 text-center min-h-[18px]">
+              <p className="text-xs text-zinc-400 text-center min-h-[18px]">
                 {transcript}
               </p>
             )}
@@ -919,6 +980,8 @@ export default function App() {
               selectedHub={selectedHub}
               onSelectHub={handleSelectHub}
               gpsStatus={gpsStatus}
+              hubOverridden={hubOverridden}
+              onClearHubOverride={handleClearHubOverride}
               nearestHubName={nearestHubName}
               returnMode={returnMode}
               onSelectReturnMode={setReturnMode}

@@ -8,6 +8,8 @@ interface SettingsPanelProps {
   selectedHub: HubKey;
   onSelectHub: (hub: HubKey) => void;
   gpsStatus: 'off' | 'locating' | 'on' | 'denied';
+  hubOverridden: boolean;
+  onClearHubOverride: () => void;
   nearestHubName: string;
   returnMode: ReturnMode;
   onSelectReturnMode: (mode: ReturnMode) => void;
@@ -42,6 +44,8 @@ export function SettingsPanel({
   selectedHub,
   onSelectHub,
   gpsStatus,
+  hubOverridden,
+  onClearHubOverride,
   nearestHubName,
   returnMode,
   onSelectReturnMode,
@@ -90,10 +94,16 @@ export function SettingsPanel({
 
   return (
     <div className="flex flex-col gap-3">
-      <section className="rounded-2xl border border-[#23304a] bg-[#121928] p-4 flex flex-col gap-2.5">
+      <section className="rounded-2xl border border-[#2c3038] bg-[#1a1c20] p-4 flex flex-col gap-2.5">
         <div className="flex items-center justify-between gap-2">
-          <div className="text-xs font-medium text-slate-300 min-w-0 truncate">
-            {gpsLocked ? (
+          <div className="text-xs font-medium text-zinc-300 min-w-0 truncate">
+            {gpsLocked && hubOverridden ? (
+              <>
+                <span className="text-[#f59e0b] font-bold">Manual override</span>
+                {' · '}
+                <span>{nearestHubName}</span>
+              </>
+            ) : gpsLocked ? (
               <>
                 <span className="text-[#38bdf8] font-bold">Live GPS</span>
                 {' · '}
@@ -106,15 +116,29 @@ export function SettingsPanel({
             )}
           </div>
 
-          {gpsLocked && (
-            <button
-              type="button"
-              onClick={() => setShowManualHubs((prev) => !prev)}
-              className="text-xs font-bold text-slate-300 hover:text-slate-50 underline underline-offset-2 whitespace-nowrap cursor-pointer shrink-0"
-            >
-              {showManualHubs ? 'Hide' : 'Override'}
-            </button>
-          )}
+          <div className="flex items-center gap-3 shrink-0">
+            {gpsLocked && hubOverridden && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClearHubOverride();
+                  setShowManualHubs(false);
+                }}
+                className="text-xs font-bold text-[#38bdf8] hover:text-sky-200 underline underline-offset-2 whitespace-nowrap cursor-pointer"
+              >
+                Back to live GPS
+              </button>
+            )}
+            {gpsLocked && (
+              <button
+                type="button"
+                onClick={() => setShowManualHubs((prev) => !prev)}
+                className="text-xs font-bold text-zinc-300 hover:text-zinc-50 underline underline-offset-2 whitespace-nowrap cursor-pointer"
+              >
+                {showManualHubs ? 'Hide' : 'Override'}
+              </button>
+            )}
+          </div>
         </div>
 
         {(!gpsLocked || showManualHubs) && (
@@ -126,12 +150,12 @@ export function SettingsPanel({
                   key={btn.key}
                   type="button"
                   onClick={() => onSelectHub(btn.key)}
-                  className={`min-h-[42px] px-2 py-2 rounded-xl border text-xs font-bold whitespace-nowrap cursor-pointer transition-colors ${
+                  className={`min-h-[44px] px-2 py-2 rounded-xl border text-xs font-bold whitespace-nowrap cursor-pointer transition-colors ${
                     btn.key === 'none' ? 'col-span-3 ' : ''
                   }${
                     active
                       ? 'border-[#22c55e] bg-[#22c55e]/15 text-emerald-200'
-                      : 'border-[#23304a] bg-[#090d16] text-slate-400 hover:text-slate-200'
+                      : 'border-[#2c3038] bg-[#14161a] text-zinc-400 hover:text-zinc-200'
                   }`}
                 >
                   {btn.label}
@@ -143,12 +167,12 @@ export function SettingsPanel({
       </section>
 
       <section
-        className={`rounded-2xl border border-[#23304a] bg-[#121928] p-4 flex-col gap-3 ${
+        className={`rounded-2xl border border-[#2c3038] bg-[#1a1c20] p-4 flex-col gap-3 ${
           showAdvanced ? 'flex' : 'hidden lg:flex'
         }`}
       >
         <div>
-          <div className="text-[11px] font-medium text-slate-400 mb-1.5">
+          <div className="text-[11px] font-medium text-zinc-400 mb-1.5">
             Return ride override (auto by default)
           </div>
           <div className="grid grid-cols-3 gap-1.5">
@@ -163,10 +187,10 @@ export function SettingsPanel({
                   key={item.key}
                   type="button"
                   onClick={() => onSelectReturnMode(item.key)}
-                  className={`min-h-[40px] px-2 py-1.5 rounded-xl border text-xs font-bold whitespace-nowrap cursor-pointer transition-colors ${
+                  className={`min-h-[42px] px-2 py-1.5 rounded-xl border text-xs font-bold whitespace-nowrap cursor-pointer transition-colors ${
                     active
-                      ? 'border-[#38bdf8] bg-[#38bdf8]/15 text-slate-50'
-                      : 'border-[#23304a] bg-[#090d16] text-slate-400 hover:text-slate-200'
+                      ? 'border-[#38bdf8] bg-[#38bdf8]/15 text-zinc-50'
+                      : 'border-[#2c3038] bg-[#14161a] text-zinc-400 hover:text-zinc-200'
                   }`}
                 >
                   {item.label}
@@ -181,7 +205,7 @@ export function SettingsPanel({
               key={field.key}
               className={`block ${field.fullWidth ? 'col-span-2' : ''}`}
             >
-              <span className="block text-[11px] font-medium text-slate-400 mb-1">
+              <span className="block text-[11px] font-medium text-zinc-400 mb-1">
                 {field.label}
               </span>
               <input
@@ -207,7 +231,7 @@ export function SettingsPanel({
                     }));
                   }
                 }}
-                className="w-full min-h-[42px] rounded-xl bg-[#090d16] border border-[#23304a] px-3 py-2 font-mono text-sm font-bold text-slate-50 tabular-nums focus:outline-none focus:border-[#38bdf8]"
+                className="w-full min-h-[44px] rounded-xl bg-[#14161a] border border-[#2c3038] px-3 py-2 font-mono text-sm font-bold text-zinc-100 tabular-nums focus:outline-none focus:border-[#38bdf8]"
               />
             </label>
           ))}
@@ -224,26 +248,26 @@ export function SettingsPanel({
             type="text"
             value={manualText}
             onChange={(e) => onManualTextChange(e.target.value)}
-            placeholder="Type test phrase..."
+            placeholder="e.g. 5.30 McDonald's Kirkley to Cambridge Road"
             aria-label="Test offer phrase"
-            className="flex-1 min-w-0 min-h-[44px] rounded-xl bg-[#090d16] border border-[#23304a] px-3 py-2 text-sm font-medium text-slate-50 placeholder:text-slate-500 focus:outline-none focus:border-[#38bdf8]"
+            className="flex-1 min-w-0 min-h-[44px] rounded-xl bg-[#14161a] border border-[#2c3038] px-3 py-2 text-sm font-medium text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-[#38bdf8]"
           />
           <button
             type="submit"
-            className="min-h-[44px] px-4 rounded-xl bg-[#1c273d] border border-[#23304a] text-slate-50 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer hover:bg-[#24324d] transition-colors"
+            className="min-h-[44px] px-4 rounded-xl bg-[#38bdf8] text-[#041d2e] text-xs font-extrabold flex items-center gap-1.5 whitespace-nowrap cursor-pointer active:scale-[0.98] transition-transform"
           >
             <Play className="w-3.5 h-3.5 shrink-0" />
-            <span>Run</span>
+            <span>Check</span>
           </button>
         </form>
 
-        <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#23304a]/70 flex-wrap">
+        <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#2c3038]/80 flex-wrap">
           <PWAInstallButton />
           <button
             type="button"
             onClick={onRunDiagnostics}
             disabled={diagLoading}
-            className="min-h-[40px] px-3 rounded-xl bg-[#1c273d] border border-[#23304a] text-slate-100 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer hover:bg-[#24324d] disabled:opacity-60 transition-colors ml-auto"
+            className="min-h-[40px] px-3 rounded-xl bg-[#24272e] border border-[#2c3038] text-zinc-100 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer hover:bg-[#2c3038] disabled:opacity-60 transition-colors ml-auto"
           >
             <Wrench className="w-3.5 h-3.5 shrink-0" />
             <span>{diagLoading ? 'Testing...' : 'Test APIs'}</span>
@@ -251,7 +275,7 @@ export function SettingsPanel({
         </div>
 
         {diagText && (
-          <pre className="rounded-xl bg-[#090d16] border border-[#23304a] p-3 font-mono text-xs text-slate-300 whitespace-pre-line leading-relaxed">
+          <pre className="rounded-xl bg-[#14161a] border border-[#2c3038] p-3 font-mono text-xs text-zinc-300 whitespace-pre-line leading-relaxed">
             {diagText}
           </pre>
         )}

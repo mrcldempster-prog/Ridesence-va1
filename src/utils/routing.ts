@@ -30,7 +30,7 @@ export async function fetchWithTimeout(
   }
 }
 
-const ROUTE_CACHE_KEY = 'rs_route_cache';
+const ROUTE_CACHE_KEY = 'rs_route_cache_v2';
 const ROUTE_CACHE_LIMIT = 250;
 
 function routeCacheKey(from: LatLon, to: LatLon): string {
@@ -84,7 +84,7 @@ export async function getCyclingMiles(from: LatLon, to: LatLon): Promise<RouteRe
     const res = await fetchWithTimeout(
       `https://routing.openstreetmap.de/routed-bike/route/v1/driving/${from.lon},${from.lat};${to.lon},${to.lat}?overview=false`,
       {},
-      1700
+      2800
     );
     if (res.ok) {
       const data = await res.json();
@@ -113,7 +113,7 @@ export async function getCyclingMiles(from: LatLon, to: LatLon): Promise<RouteRe
           units: 'miles',
         }),
       },
-      1700
+      2800
     );
     if (res.ok) {
       const data = await res.json();
@@ -128,7 +128,7 @@ export async function getCyclingMiles(from: LatLon, to: LatLon): Promise<RouteRe
   }
 
   return {
-    miles: +(straightMiles(from.lat, from.lon, to.lat, to.lon) * 1.25).toFixed(2),
+    miles: +(straightMiles(from.lat, from.lon, to.lat, to.lon) * 1.35).toFixed(2),
     exact: false,
     source: 'Est',
   };

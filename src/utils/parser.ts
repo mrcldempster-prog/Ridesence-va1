@@ -415,6 +415,34 @@ export async function evaluateOffer(params: {
   };
 
   const waitNote = waitLearned ? `learned from ${waitSamples}` : 'est';
+  const offerMins = (offerMiles / speed) * 60;
+  const returnMins = (deadhead / speed) * 60;
+  const overlapTrimmed = approachMiles > 0.2 && effectiveWait < waitMins;
+  const fmtMins = (m: number) => `${m.toFixed(1).replace(/\.0$/, '')}m`;
+  const floorLabel = peak
+    ? `Peak target (strict)`
+    : `Off-peak target (5% flex £${offPeakFloor.toFixed(2)})`;
+  const floorHighlight: 'good' | 'warn' | 'bad' =
+    peak && vendor.type === 'supermarket'
+      ? 'bad'
+      : trueRate >= baseHourly
+        ? 'good'
+        : !peak && trueRate >= offPeakFloor
+          ? 'warn'
+          : 'bad';
+
+  // Warn on known slow shops (e.g. Burger King) or any shop whose collected waits stay >= 12m on arrival
+  const isKnownSlow = vendor.type === 'always_slow';
+  const isLearnedSlow = waitLearned && waitMins >= 12;
+  let warning: string | undefined;
+  if ((isKnownSlow || isLearnedSlow) && effectiveWait >= 12) {
+    warning = isKnownSlow
+      ? `Slow wait: ${vendor.name} usually 15m+ (~${Math.round(effectiveWait)}m left on arrival)`
+      : `Slow wait flagged from ${waitSamples} rides (~${Math.round(effectiveWait)}m left on arrival)`;
+    if (tone !== 'skip') {
+      spoken = `${spoken} Heads up, long wait of about ${Math.round(effectiveWait)} minutes.`;
+    }
+  }
 
   return {
     verdict: {
@@ -428,9 +456,50 @@ export async function evaluateOffer(params: {
       endZoneText,
       showAccept: true,
       acceptUrl: bikeMapUrl(vendor.mapDest),
+      warning,
+      breakdown: [
+        { label: 'Offer pay', value: `£${parsed.pay.toFixed(2)}` },
+        { label: `To shop (${approachMiles} mi · ${appRes.source} @ ${speed} mph)`, value: fmtMins(approachMins) },
+        {
+          label: `Counter wait (${waitNote}${overlapTrimmed ? `, from ${waitMins}m` : ''})`,
+          value: fmtMins(effectiveWait),
+        },
+        { label: `Drop ride (${offerMiles} mi @ ${speed} mph)`, value: fmtMins(offerMins) },
+        { label: `Return hub (${deadhead} mi)`, value: fmtMins(returnMins) },
+        { label: 'Lock + drop buffer', value: fmtMins(buffer) },
+        { label: 'Total time (rounded)', value: `${totalMins}m`, highlight: 'total' },
+        {
+          label: `£${parsed.pay.toFixed(2)} ÷ ${totalMins}m × 60`,
+          value: `£${trueRate.toFixed(2)}/hr`,
+          highlight: floorHighlight,
+        },
+        {
+          label: floorLabel,
+          value: `£${baseHourly.toFixed(2)}/hr · min £${minPayNeeded.toFixed(2)}`,
+        },
+      ],
     },
     offer,
     spoken,
+  };
+}
+
+export interface RepositionAdvice {
+  action: 'stay' | 'move';
+  hubName: string;
+  miles: number;
+  mapUrl: string;
+}
+
+export function getRepositionAdvice(pos: LatLon): RepositionAdvice {
+  const key = getNearestHubKey(pos);
+  const hub = HUBS[key];
+  const miles = +straightMiles(pos.lat, pos.lon, hub.lat, hub.lon).toFixed(2);
+  return {
+    action: miles <= 0.75 ? 'stay' : 'move',
+    hubName: hub.name,
+    miles,
+    mapUrl: bikeMapUrl(`${hub.lat},${hub.lon}`),
   };
 }
 

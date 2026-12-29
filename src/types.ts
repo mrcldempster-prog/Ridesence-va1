@@ -89,6 +89,12 @@ export interface DatasetEntry {
   customerArea: string;
 }
 
+export interface VerdictBreakdownRow {
+  label: string;
+  value: string;
+  highlight?: 'good' | 'warn' | 'bad' | 'total';
+}
+
 export interface VerdictDisplay {
   tone: VerdictTone;
   label: string;
@@ -100,6 +106,8 @@ export interface VerdictDisplay {
   endZoneText: string;
   showAccept: boolean;
   acceptUrl: string;
+  breakdown?: VerdictBreakdownRow[];
+  warning?: string;
 }
 
 export interface RouteResult {
