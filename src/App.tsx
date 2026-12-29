@@ -456,6 +456,7 @@ export default function App() {
 
     setActiveJob(null);
     saveActiveJob(null);
+    setNowTs(nowMs);
   };
 
   const handleCancelJob = () => {
@@ -501,21 +502,21 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#090d16] text-slate-50">
-      <div className="mx-auto w-full max-w-md lg:max-w-5xl px-4 py-3 pb-10 flex flex-col gap-3">
-        <header className="flex items-center justify-between gap-3 py-1">
-          <div className="flex items-center gap-1.5 font-extrabold text-lg tracking-tight whitespace-nowrap shrink-0">
+      <div className="mx-auto w-full max-w-md lg:max-w-5xl px-3 sm:px-4 py-3 pb-10 flex flex-col gap-3">
+        <header className="flex items-center justify-between gap-2 py-1 min-w-0">
+          <div className="flex items-center gap-1 font-extrabold text-[15px] sm:text-lg tracking-tight whitespace-nowrap shrink-0">
             <Zap className="w-4 h-4 text-[#22c55e] shrink-0" />
             <span>RideSense</span>
-            <span className="font-mono text-xs font-bold text-[#22c55e] tracking-normal ml-0.5">
-              v1.3
+            <span className="font-mono text-[11px] sm:text-xs font-bold text-[#22c55e] tracking-normal ml-0.5">
+              v1.5
             </span>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
               onClick={handleToggleGps}
-              className={`min-h-[38px] px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
+              className={`min-h-[38px] px-2.5 sm:px-3 py-1.5 rounded-xl border text-[11px] sm:text-xs font-bold flex items-center gap-1 sm:gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
                 gpsStatus === 'on'
                   ? 'border-[#38bdf8] bg-[#38bdf8]/15 text-[#bae6fd]'
                   : 'border-[#23304a] bg-[#121928] text-slate-300'
@@ -528,7 +529,7 @@ export default function App() {
             <button
               type="button"
               onClick={handleCyclePeak}
-              className={`min-h-[38px] px-3 py-1.5 rounded-xl border text-xs font-bold whitespace-nowrap cursor-pointer transition-colors ${
+              className={`min-h-[38px] px-2.5 sm:px-3 py-1.5 rounded-xl border text-[11px] sm:text-xs font-bold whitespace-nowrap cursor-pointer transition-colors ${
                 isPeak
                   ? 'border-[#ef4444] bg-[#ef4444]/15 text-red-200'
                   : 'border-[#22c55e] bg-[#22c55e]/15 text-emerald-200'

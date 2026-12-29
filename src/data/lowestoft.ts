@@ -74,7 +74,7 @@ export const VENDORS: Vendor[] = [
   { keys: ['tesco'], name: 'Tesco Leisure Way', lat: 52.495, lon: 1.7395, offWait: 15, peakWait: 40, type: 'supermarket', mapDest: 'Tesco, Leisure Way, Lowestoft NR32 4TZ' },
   { keys: ['mcdonalds leisure', 'leisure way'], name: "McDonald's Leisure Way", lat: 52.4958, lon: 1.7377, offWait: 5, peakWait: 15, type: 'fastfood', mapDest: "McDonald's, Leisure Way, Lowestoft NR32 4TZ" },
   { keys: ['mcdonalds arbor', 'arbor lane', 'pakefield mcdonald'], name: "McDonald's Arbor Lane", lat: 52.4525, lon: 1.7245, offWait: 5, peakWait: 15, type: 'fastfood', mapDest: "McDonald's, Arbor Lane, Lowestoft NR33 7BQ" },
-  { keys: ['mcdonalds town', 'london road mcdonald'], name: "McDonald's London Rd", lat: 52.4765, lon: 1.7523, offWait: 5, peakWait: 15, type: 'fastfood', mapDest: "McDonald's, 37 London Road North, Lowestoft NR32 1BH" },
+  { keys: ['mcdonalds town', 'mcdonalds london', 'london road mcdonald', 'london road north mcdonald'], name: "McDonald's London Rd", lat: 52.4765, lon: 1.7523, offWait: 5, peakWait: 15, type: 'fastfood', mapDest: "McDonald's, 37 London Road North, Lowestoft NR32 1BH" },
   { keys: ['mcdonalds kirkley', 'kirkley rise'], name: "McDonald's Kirkley", lat: 52.466, lon: 1.744, offWait: 5, peakWait: 15, type: 'fastfood', mapDest: "McDonald's, Kirkley Rise, Lowestoft NR33 0FD" },
   { keys: ['mcdonalds', 'mcdonald', 'maccies', 'maccy'], name: "McDonald's Kirkley", lat: 52.466, lon: 1.744, offWait: 5, peakWait: 15, type: 'fastfood', mapDest: "McDonald's, Kirkley Rise, Lowestoft NR33 0FD" },
   { keys: ['tower road', 'gateway'], name: 'Tower Road / Gateway', lat: 52.448, lon: 1.72, offWait: 5, peakWait: 15, type: 'fastfood', mapDest: 'Gateway Retail Park, Tower Road, Lowestoft NR33 7NR' },

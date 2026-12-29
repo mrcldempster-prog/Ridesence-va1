@@ -244,7 +244,7 @@ export async function evaluateOffer(params: {
   const approachMins = (approachMiles / speed) * 60;
   const effectiveWait = approachMiles > 0.2 ? Math.max(2, waitMins - approachMins * 0.5) : waitMins;
   const deliveryRetMins = ((offerMiles + deadhead) / speed) * 60;
-  const totalMins = Math.round(approachMins + effectiveWait + deliveryRetMins + buffer);
+  const totalMins = Math.max(1, Math.round(approachMins + effectiveWait + deliveryRetMins + buffer));
 
   const trueRate = (parsed.pay / totalMins) * 60;
   const minPayNeeded = (minHourly * totalMins) / 60;
