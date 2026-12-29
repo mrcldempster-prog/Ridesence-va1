@@ -91,10 +91,16 @@ export function VerdictCard({ verdict, onAccept }: VerdictCardProps) {
           target="_blank"
           rel="noopener noreferrer"
           onClick={onAccept}
-          className="mt-3 w-full min-h-[48px] px-4 py-3 rounded-xl bg-[#22c55e] text-[#04210f] font-extrabold text-sm flex items-center justify-center gap-2 active:scale-[0.98] transition-transform"
+          className={`mt-3 w-full min-h-[48px] px-4 py-3 rounded-xl font-extrabold text-sm flex items-center justify-center gap-2 active:scale-[0.98] transition-all ${
+            verdict.tone === 'take'
+              ? 'bg-[#22c55e] text-[#04210f]'
+              : verdict.tone === 'borderline'
+                ? 'bg-[#f59e0b] text-[#241402]'
+                : 'bg-[#261620] border border-[#ef4444]/40 text-red-200 font-bold'
+          }`}
         >
           <Navigation className="w-4 h-4 shrink-0" />
-          <span>Accept & map to shop</span>
+          <span>{verdict.tone === 'skip' ? 'Accept anyway' : 'Accept & map to shop'}</span>
         </a>
       )}
     </section>

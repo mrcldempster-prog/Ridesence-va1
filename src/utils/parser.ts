@@ -1,21 +1,26 @@
 import { DEFAULT_VENDOR, HUBS, VENDORS, bikeMapUrl } from '../data/lowestoft';
-import type {
-  HubKey,
-  LatLon,
-  OfferSnapshot,
-  PeakOverride,
-  ReturnMode,
-  RideSettings,
-  VerdictDisplay,
-} from '../types';
+import type { DatasetEntry, HubKey, LatLon, OfferSnapshot, PeakOverride, ReturnMode, RideSettings, Vendor, VerdictDisplay } from '../types';
 import { geocodeLowestoft, getCyclingMiles, straightMiles } from './routing';
 
-export function isPeakTime(peakOverride: PeakOverride): boolean {
+export function formatLocalDate(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function isScheduledPeakWindow(date: Date = new Date()): boolean {
+  const mins = date.getHours() * 60 + date.getMinutes();
+  // 12:00–13:59 and 17:00–19:29 local time (locks off cleanly at 14:00 and 19:30)
+  return (mins >= 720 && mins < 840) || (mins >= 1020 && mins < 1170);
+}
+
+export function isPeakTime(peakOverride: PeakOverride, date: Date = new Date()): boolean {
+  // 12:00pm–2:00pm and 5:00pm–7:30pm always lock into peak hours automatically
+  if (isScheduledPeakWindow(date)) return true;
   if (peakOverride === 'peak') return true;
   if (peakOverride === 'off') return false;
-  const now = new Date();
-  const mins = now.getHours() * 60 + now.getMinutes();
-  return (mins >= 720 && mins <= 840) || (mins >= 1020 && mins <= 1170);
+  return false;
 }
 
 export function wordsToNumbers(str: string): string {
@@ -127,6 +132,86 @@ export function speakText(text: string): void {
   window.speechSynthesis.speak(utterance);
 }
 
+export function resolveVendor(workText: string, fromPos: LatLon | null): Vendor {
+  // Specific branch matches first
+  const genericMcd =
+    !workText.includes('leisure') &&
+    !workText.includes('arbor') &&
+    !workText.includes('pakefield') &&
+    !workText.includes('town') &&
+    !workText.includes('london') &&
+    !workText.includes('kirkley') &&
+    /\b(mcdonalds|mcdonald|maccies|maccy)\b/.test(workText);
+
+  if (genericMcd && fromPos) {
+    const branches = VENDORS.filter(
+      (v) => v.name.startsWith("McDonald's ") && v.lat !== null && v.lon !== null
+    );
+    if (branches.length) {
+      return branches.reduce((best, cur) =>
+        straightMiles(fromPos.lat, fromPos.lon, cur.lat!, cur.lon!) <
+        straightMiles(fromPos.lat, fromPos.lon, best.lat!, best.lon!)
+          ? cur
+          : best
+      );
+    }
+  }
+
+  const genericMorrisons =
+    !workText.includes('tower') &&
+    !workText.includes('north quay') &&
+    /\bmorrisons\b/.test(workText);
+
+  if (genericMorrisons && fromPos) {
+    const branches = VENDORS.filter(
+      (v) => v.name.startsWith('Morrisons ') && v.lat !== null && v.lon !== null
+    );
+    if (branches.length) {
+      return branches.reduce((best, cur) =>
+        straightMiles(fromPos.lat, fromPos.lon, cur.lat!, cur.lon!) <
+        straightMiles(fromPos.lat, fromPos.lon, best.lat!, best.lon!)
+          ? cur
+          : best
+      );
+    }
+  }
+
+  for (const v of VENDORS) {
+    if (v.keys.some((k) => workText.includes(k))) {
+      return v;
+    }
+  }
+  return DEFAULT_VENDOR;
+}
+
+export function getCalibratedWaitMins(
+  vendor: Vendor,
+  peak: boolean,
+  dataset: DatasetEntry[] = []
+): { waitMins: number; learned: boolean; samples: number } {
+  const defaultWait = peak ? vendor.peakWait : vendor.offWait;
+  const targetPeakLabel = peak ? 'Peak' : 'Off-Peak';
+  const matching = dataset
+    .filter(
+      (r) =>
+        r.vendor.toLowerCase() === vendor.name.toLowerCase() &&
+        r.peak === targetPeakLabel &&
+        typeof r.actualShopMins === 'number' &&
+        r.actualShopMins > 0 &&
+        r.actualShopMins <= 60
+    )
+    .slice(0, 12);
+
+  if (matching.length < 3) {
+    return { waitMins: defaultWait, learned: false, samples: matching.length };
+  }
+
+  const avgActual = matching.reduce((sum, r) => sum + (r.actualShopMins ?? 0), 0) / matching.length;
+  // Blend rider's real history (70%) with baseline estimate (30%) for stability
+  const blended = Math.max(2, Math.round(avgActual * 0.7 + defaultWait * 0.3));
+  return { waitMins: blended, learned: true, samples: matching.length };
+}
+
 export async function evaluateOffer(params: {
   parsed: ParsedOfferInput;
   peak: boolean;
@@ -134,15 +219,16 @@ export async function evaluateOffer(params: {
   startSource: string;
   returnMode: ReturnMode;
   settings: RideSettings;
+  dataset?: DatasetEntry[];
 }): Promise<{ verdict: VerdictDisplay; offer: OfferSnapshot | null; spoken: string }> {
-  const { parsed, peak, fromPos, startSource, returnMode, settings } = params;
+  const { parsed, peak, fromPos, startSource, returnMode, settings, dataset = [] } = params;
 
   if (!parsed.pay || (!parsed.spokenMiles && !parsed.dropQuery)) {
     return {
       verdict: {
         tone: 'idle',
         label: 'RETRY',
-        rate: `£${settings.minHourly.toFixed(2)}+`,
+        rate: `£${(peak ? settings.peakHourly : settings.offPeakHourly).toFixed(2)}+`,
         reason: "Say: Pay + Shop + 'to Street' (or miles).",
         payText: '—',
         milesText: '—',
@@ -156,15 +242,12 @@ export async function evaluateOffer(params: {
     };
   }
 
-  let vendor = DEFAULT_VENDOR;
-  for (const v of VENDORS) {
-    if (v.keys.some((k) => parsed.workText.includes(k))) {
-      vendor = v;
-      break;
-    }
-  }
-
-  const waitMins = peak ? vendor.peakWait : vendor.offWait;
+  const vendor = resolveVendor(parsed.workText, fromPos);
+  const { waitMins, learned: waitLearned, samples: waitSamples } = getCalibratedWaitMins(
+    vendor,
+    peak,
+    dataset
+  );
 
   const [appRes, dropGeo] = await Promise.all([
     vendor.lat !== null && vendor.lon !== null && fromPos
@@ -188,7 +271,7 @@ export async function evaluateOffer(params: {
       verdict: {
         tone: 'idle',
         label: 'RETRY',
-        rate: `£${settings.minHourly.toFixed(2)}+`,
+        rate: `£${(peak ? settings.peakHourly : settings.offPeakHourly).toFixed(2)}+`,
         reason: `Couldn't locate "${parsed.dropQuery}". Try adding miles (e.g. 1.7 miles).`,
         payText: `£${parsed.pay.toFixed(2)} (${startSource})`,
         milesText: '—',
@@ -202,8 +285,8 @@ export async function evaluateOffer(params: {
     };
   }
 
-  const trigger = settings.returnTrigger || 2.5;
-  const retPen = settings.defaultDeadhead || 1.0;
+  const trigger = Number.isFinite(settings.returnTrigger) ? settings.returnTrigger : 2.5;
+  const retPen = Number.isFinite(settings.defaultDeadhead) ? settings.defaultDeadhead : 1.0;
   let deadhead = 0;
   let endZoneText = `Rule (${offerMiles >= trigger ? `+${retPen} mi` : '0 mi'})`;
 
@@ -237,7 +320,7 @@ export async function evaluateOffer(params: {
 
   const speed = settings.avgSpeed || 12.0;
   const buffer = Number.isFinite(settings.bufferMins) ? settings.bufferMins : 4;
-  const minHourly = settings.minHourly || 12.71;
+  const baseHourly = peak ? (settings.peakHourly || 13.5) : (settings.offPeakHourly || 12.0);
   const maxApproach = settings.maxApproach || 1.5;
 
   // Always count full approach ride time, trimming only partial kitchen overlap
@@ -247,25 +330,30 @@ export async function evaluateOffer(params: {
   const totalMins = Math.max(1, Math.round(approachMins + effectiveWait + deliveryRetMins + buffer));
 
   const trueRate = (parsed.pay / totalMins) * 60;
-  const minPayNeeded = (minHourly * totalMins) / 60;
+  const offPeakFloor = baseHourly * 0.95;
+  const effectiveFloor = peak ? baseHourly : offPeakFloor;
+  const minPayNeeded = (effectiveFloor * totalMins) / 60;
   const longAppNote = approachMiles > maxApproach ? ` · Long approach (${approachMiles} mi)` : '';
+  const pctDiff = ((trueRate - baseHourly) / baseHourly) * 100;
 
   let label: string;
   let tone: VerdictDisplay['tone'];
   let spoken: string;
+  let flexNote = '';
 
   if (peak && vendor.type === 'supermarket') {
     label = 'NO-GO (PEAK)';
     tone = 'skip';
     spoken = `Skip! Peak time supermarket at ${vendor.name}.`;
-  } else if (trueRate >= minHourly * 1.12) {
+  } else if (trueRate >= baseHourly) {
     label = 'TAKE IT';
     tone = 'take';
     spoken = `Take it. ${trueRate.toFixed(2)} an hour. ${approachMiles} to shop, ${offerMiles} job, ${totalMins} minutes total.`;
-  } else if (trueRate >= minHourly) {
-    label = 'BORDERLINE';
+  } else if (!peak && trueRate >= offPeakFloor) {
+    label = 'TAKE (OFF-PEAK)';
     tone = 'borderline';
-    spoken = `Borderline. ${trueRate.toFixed(2)} an hour. ${totalMins} minutes total.`;
+    flexNote = ` · Within 5% off-peak flex (${pctDiff.toFixed(1)}% vs £${baseHourly.toFixed(2)})`;
+    spoken = `Close enough off-peak. Take it at ${trueRate.toFixed(2)} an hour, ${totalMins} minutes total.`;
   } else {
     label = 'SKIP';
     tone = 'skip';
@@ -287,12 +375,14 @@ export async function evaluateOffer(params: {
     dropLabel: dropGeo ? dropGeo.label : parsed.dropQuery || '',
   };
 
+  const waitNote = waitLearned ? `learned from ${waitSamples}` : 'est';
+
   return {
     verdict: {
       tone,
       label,
       rate: `£${trueRate.toFixed(2)}/hr`,
-      reason: `${vendor.name} (~${Math.round(effectiveWait)}m counter wait)${longAppNote} · ${Math.round(approachMins)}m to shop · Min £${minPayNeeded.toFixed(2)}`,
+      reason: `${vendor.name} (~${Math.round(effectiveWait)}m counter wait, ${waitNote})${longAppNote}${flexNote} · ${Math.round(approachMins)}m to shop · Min £${minPayNeeded.toFixed(2)}`,
       payText: `£${parsed.pay.toFixed(2)} (${startSource})`,
       milesText: `${routeSourceTag} · ${approachMiles} + ${offerMiles} + ${deadhead} mi`,
       timeText: `${totalMins} mins`,

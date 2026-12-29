@@ -30,9 +30,54 @@ export async function fetchWithTimeout(
   }
 }
 
+const ROUTE_CACHE_KEY = 'rs_route_cache';
+const ROUTE_CACHE_LIMIT = 250;
+
+function routeCacheKey(from: LatLon, to: LatLon): string {
+  const r = (n: number) => n.toFixed(3);
+  return `${r(from.lat)},${r(from.lon)}->${r(to.lat)},${r(to.lon)}`;
+}
+
+function readRouteCache(): Record<string, number> {
+  try {
+    if (typeof localStorage === 'undefined') return {};
+    const raw = localStorage.getItem(ROUTE_CACHE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, number>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeRouteCache(key: string, miles: number): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    const cache = readRouteCache();
+    cache[key] = miles;
+    const keys = Object.keys(cache);
+    if (keys.length > ROUTE_CACHE_LIMIT) {
+      for (const old of keys.slice(0, keys.length - ROUTE_CACHE_LIMIT)) {
+        delete cache[old];
+      }
+    }
+    localStorage.setItem(ROUTE_CACHE_KEY, JSON.stringify(cache));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 export async function getCyclingMiles(from: LatLon, to: LatLon): Promise<RouteResult> {
   if (straightMiles(from.lat, from.lon, to.lat, to.lon) < 0.12) {
     return { miles: 0, exact: true, source: 'Near' };
+  }
+
+  const cKey = routeCacheKey(from, to);
+  const revKey = routeCacheKey(to, from);
+  const cache = readRouteCache();
+  const cached = cache[cKey] ?? cache[revKey];
+  if (typeof cached === 'number' && Number.isFinite(cached)) {
+    return { miles: cached, exact: true, source: 'Cached' };
   }
 
   try {
@@ -44,11 +89,9 @@ export async function getCyclingMiles(from: LatLon, to: LatLon): Promise<RouteRe
     if (res.ok) {
       const data = await res.json();
       if (data.routes?.[0]?.distance != null) {
-        return {
-          miles: +(data.routes[0].distance / 1609.344).toFixed(2),
-          exact: true,
-          source: 'OSRM',
-        };
+        const miles = +(data.routes[0].distance / 1609.344).toFixed(2);
+        writeRouteCache(cKey, miles);
+        return { miles, exact: true, source: 'OSRM' };
       }
     }
   } catch {
@@ -75,11 +118,9 @@ export async function getCyclingMiles(from: LatLon, to: LatLon): Promise<RouteRe
     if (res.ok) {
       const data = await res.json();
       if (data.trip?.summary?.length) {
-        return {
-          miles: +data.trip.summary.length.toFixed(2),
-          exact: true,
-          source: 'Valhalla',
-        };
+        const miles = +data.trip.summary.length.toFixed(2);
+        writeRouteCache(cKey, miles);
+        return { miles, exact: true, source: 'Valhalla' };
       }
     }
   } catch {

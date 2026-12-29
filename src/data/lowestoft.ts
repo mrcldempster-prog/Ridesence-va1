@@ -18,6 +18,7 @@ export const HUB_BUTTONS: { key: HubKey; label: string }[] = [
   { key: 'northquay', label: 'N. Quay' },
   { key: 'tower', label: 'Tower Rd' },
   { key: 'leisure', label: 'Leisure' },
+  { key: 'oulton', label: 'Oulton' },
 ];
 
 export const LOCAL_STREETS: Record<string, StreetPoint> = {
@@ -98,7 +99,8 @@ export const DEFAULT_VENDOR: Vendor = {
 };
 
 export const DEFAULT_SETTINGS: RideSettings = {
-  minHourly: 12.71,
+  offPeakHourly: 12.0,
+  peakHourly: 13.5,
   maxApproach: 1.5,
   returnTrigger: 2.5,
   defaultDeadhead: 1.0,

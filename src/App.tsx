@@ -1,7 +1,18 @@
-import { ArrowRight, LocateFixed, Mic, MicOff, RotateCcw, Zap } from 'lucide-react';
+import {
+  ArrowRight,
+  LocateFixed,
+  Lock,
+  Mic,
+  MicOff,
+  RotateCcw,
+  SlidersHorizontal,
+  Sun,
+  Zap,
+} from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActiveJobPanel } from './components/ActiveJobPanel';
 import { DatasetPanel } from './components/DatasetPanel';
+import { OfflineBanner, PWAUpdateBanner } from './components/PWAInstallButton';
 import { SettingsPanel } from './components/SettingsPanel';
 import { VerdictCard } from './components/VerdictCard';
 import { HUBS } from './data/lowestoft';
@@ -20,8 +31,10 @@ import type {
 } from './types';
 import {
   evaluateOffer,
+  formatLocalDate,
   getNearestHubKey,
   isPeakTime,
+  isScheduledPeakWindow,
   parseOfferTranscript,
   speakText,
 } from './utils/parser';
@@ -33,6 +46,7 @@ import {
   loadHub,
   loadSettings,
   loadShift,
+  mergeDatasets,
   saveActiveJob,
   saveDataset,
   saveGpsWanted,
@@ -68,6 +82,11 @@ interface SpeechRecognitionLike {
 
 type SpeechCtor = new () => SpeechRecognitionLike;
 
+interface WakeLockSentinelLike {
+  released: boolean;
+  release: () => Promise<void>;
+}
+
 function getSpeechConstructor(): SpeechCtor | null {
   if (typeof window === 'undefined') return null;
   const w = window as unknown as {
@@ -100,13 +119,16 @@ export default function App() {
   );
   const [diagText, setDiagText] = useState<string | null>(null);
   const [diagLoading, setDiagLoading] = useState<boolean>(false);
+  const [showAdvancedSettings, setShowAdvancedSettings] = useState<boolean>(false);
+  const [wakeLockOn, setWakeLockOn] = useState<boolean>(false);
+  const [confirmReset, setConfirmReset] = useState<boolean>(false);
 
   const [verdict, setVerdict] = useState<VerdictDisplay>(() => {
     const initial = loadSettings();
     return {
       tone: 'idle',
       label: 'READY',
-      rate: `£${initial.minHourly.toFixed(2)}+`,
+      rate: `£${(isPeakTime('auto') ? initial.peakHourly : initial.offPeakHourly).toFixed(2)}+`,
       reason:
         'GPS stays remembered & your ride to the shop always counts cleanly in total time.',
       payText: '—',
@@ -120,6 +142,8 @@ export default function App() {
 
   const gpsWatchRef = useRef<number | null>(null);
   const verdictRef = useRef<HTMLDivElement | null>(null);
+  const wakeLockRef = useRef<WakeLockSentinelLike | null>(null);
+  const wakeWantedRef = useRef<boolean>(false);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const speechTargetRef = useRef<SpeechTarget>('offer');
   const userGpsRef = useRef<LatLon | null>(userGPS);
@@ -129,6 +153,7 @@ export default function App() {
   const peakOverrideRef = useRef<PeakOverride>(peakOverride);
   const settingsRef = useRef<RideSettings>(settings);
   const activeJobRef = useRef<ActiveJob | null>(activeJob);
+  const datasetRef = useRef<DatasetEntry[]>(dataset);
 
   userGpsRef.current = userGPS;
   selectedHubRef.current = selectedHub;
@@ -137,14 +162,83 @@ export default function App() {
   peakOverrideRef.current = peakOverride;
   settingsRef.current = settings;
   activeJobRef.current = activeJob;
+  datasetRef.current = dataset;
 
-  const isPeak = isPeakTime(peakOverride);
+  const currentNow = new Date(nowTs);
+  const peakLocked = isScheduledPeakWindow(currentNow);
+  const isPeak = isPeakTime(peakOverride, currentNow);
 
-  // Periodic tick for peak indicator and active job timer
+  // Tick every 1s during an active job, every 15s when idle to save phone battery
   useEffect(() => {
-    const id = window.setInterval(() => setNowTs(Date.now()), 15000);
+    const ms = activeJob ? 1000 : 15000;
+    const id = window.setInterval(() => setNowTs(Date.now()), ms);
     return () => window.clearInterval(id);
+  }, [activeJob]);
+
+  // Clear any manual override whenever entering a scheduled peak window (12:00–14:00, 17:00–19:30)
+  useEffect(() => {
+    if (peakLocked && peakOverride !== 'auto') {
+      setPeakOverride('auto');
+    }
+  }, [peakLocked, peakOverride]);
+
+  useEffect(() => {
+    if (!confirmReset) return;
+    const id = window.setTimeout(() => setConfirmReset(false), 3000);
+    return () => window.clearTimeout(id);
+  }, [confirmReset]);
+
+  // Re-acquire screen wake lock when returning from Google Maps
+  const acquireWakeLock = useCallback(async (): Promise<boolean> => {
+    const nav = navigator as unknown as {
+      wakeLock?: { request: (type: 'screen') => Promise<WakeLockSentinelLike> };
+    };
+    if (!nav.wakeLock) {
+      setTranscript('Keep-screen-awake is not supported on this browser.');
+      setWakeLockOn(false);
+      wakeWantedRef.current = false;
+      return false;
+    }
+    try {
+      const sentinel = await nav.wakeLock.request('screen');
+      wakeLockRef.current = sentinel;
+      setWakeLockOn(true);
+      return true;
+    } catch {
+      setWakeLockOn(false);
+      setTranscript('Could not keep screen awake on this phone right now.');
+      return false;
+    }
   }, []);
+
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible' && wakeWantedRef.current) {
+        void acquireWakeLock();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      void wakeLockRef.current?.release().catch(() => {});
+    };
+  }, [acquireWakeLock]);
+
+  const handleToggleWakeLock = async () => {
+    if (wakeLockOn) {
+      wakeWantedRef.current = false;
+      await wakeLockRef.current?.release().catch(() => {});
+      wakeLockRef.current = null;
+      setWakeLockOn(false);
+      setTranscript('Screen sleep restored.');
+    } else {
+      wakeWantedRef.current = true;
+      const ok = await acquireWakeLock();
+      if (ok) {
+        setTranscript('Screen will stay awake while riding.');
+      }
+    }
+  };
 
   const stopGpsWatch = useCallback(() => {
     if (gpsWatchRef.current !== null && navigator.geolocation) {
@@ -213,6 +307,10 @@ export default function App() {
   };
 
   const handleCyclePeak = () => {
+    if (peakLocked) {
+      setTranscript('Peak hours locked automatically (12:00–14:00 & 17:00–19:30).');
+      return;
+    }
     setPeakOverride((prev) => (prev === 'auto' ? 'peak' : prev === 'peak' ? 'off' : 'auto'));
   };
 
@@ -248,7 +346,7 @@ export default function App() {
         setVerdict({
           tone: 'idle',
           label: 'RETRY',
-          rate: `£${currentSettings.minHourly.toFixed(2)}+`,
+          rate: `£${(isPeakTime(peakOverrideRef.current) ? currentSettings.peakHourly : currentSettings.offPeakHourly).toFixed(2)}+`,
           reason: "Say: Pay + Shop + 'to Street' (or miles).",
           payText: '—',
           milesText: '—',
@@ -289,6 +387,7 @@ export default function App() {
         startSource,
         returnMode: returnModeRef.current,
         settings: currentSettings,
+        dataset: datasetRef.current,
       });
 
       setVerdict(result.verdict);
@@ -319,7 +418,7 @@ export default function App() {
       setListening(false);
       if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
         setTranscript(
-          'Microphone blocked. Allow mic permission in your browser (or open the full app URL outside preview) or use the text test box.'
+          'Microphone blocked. Allow mic permission in Chrome or use the quick shop box below.'
         );
       } else {
         setTranscript(`Mic error: ${e.error}`);
@@ -429,7 +528,7 @@ export default function App() {
     const entry: DatasetEntry = {
       id: nowMs,
       iso: now.toISOString(),
-      date: now.toISOString().slice(0, 10),
+      date: formatLocalDate(now),
       year: now.getFullYear(),
       month: now.toLocaleString('en-GB', { month: 'short' }),
       day: now.toLocaleString('en-GB', { weekday: 'short' }),
@@ -462,12 +561,64 @@ export default function App() {
   const handleCancelJob = () => {
     setActiveJob(null);
     saveActiveJob(null);
+    if (shiftStats.jobs === 0 && shiftStats.start !== null) {
+      const empty: ShiftStats = { earned: 0, jobs: 0, start: null };
+      setShiftStats(empty);
+      saveShift(empty);
+    }
   };
 
   const handleResetShift = () => {
+    if (!confirmReset) {
+      setConfirmReset(true);
+      return;
+    }
+    setConfirmReset(false);
     const empty: ShiftStats = { earned: 0, jobs: 0, start: null };
     setShiftStats(empty);
     saveShift(empty);
+  };
+
+  const handleUndoLastRide = () => {
+    if (!dataset.length) return;
+    const [removed, ...rest] = dataset;
+    setDataset(rest);
+    saveDataset(rest);
+
+    // Reverse shift totals if the removed ride belongs to the active shift
+    if (shiftStats.start && removed.id >= shiftStats.start) {
+      const nextShift: ShiftStats = {
+        earned: Math.max(0, +(shiftStats.earned - removed.pay).toFixed(2)),
+        jobs: Math.max(0, shiftStats.jobs - 1),
+        start: shiftStats.jobs <= 1 ? null : shiftStats.start,
+      };
+      setShiftStats(nextShift);
+      saveShift(nextShift);
+    }
+  };
+
+  const handleDeleteRide = (id: number) => {
+    const target = dataset.find((r) => r.id === id);
+    const rest = dataset.filter((r) => r.id !== id);
+    setDataset(rest);
+    saveDataset(rest);
+
+    if (target && shiftStats.start && target.id >= shiftStats.start) {
+      const nextShift: ShiftStats = {
+        earned: Math.max(0, +(shiftStats.earned - target.pay).toFixed(2)),
+        jobs: Math.max(0, shiftStats.jobs - 1),
+        start: shiftStats.jobs <= 1 ? null : shiftStats.start,
+      };
+      setShiftStats(nextShift);
+      saveShift(nextShift);
+    }
+  };
+
+  const handleImportEntries = (entries: DatasetEntry[]): number => {
+    const { merged, added } = mergeDatasets(dataset, entries);
+    setDataset(merged);
+    saveDataset(merged);
+    return added;
   };
 
   const handleRunDiagnostics = async () => {
@@ -486,8 +637,41 @@ export default function App() {
     }
   };
 
+  const shiftElapsedMins = shiftStats.start
+    ? Math.max(0, Math.floor((nowTs - shiftStats.start) / 60000))
+    : 0;
+  const shiftElapsedText = shiftStats.start
+    ? shiftElapsedMins >= 60
+      ? `${Math.floor(shiftElapsedMins / 60)}h ${shiftElapsedMins % 60}m`
+      : `${shiftElapsedMins}m`
+    : null;
   const shiftHrs = shiftStats.start ? Math.max((nowTs - shiftStats.start) / 3600000, 0.15) : 0;
   const shiftRate = shiftHrs > 0 && shiftStats.earned > 0 ? shiftStats.earned / shiftHrs : 0;
+
+  const nearestHubName = selectedHub === 'none' ? '0 mi Off' : HUBS[selectedHub].name;
+  const liveStartText =
+    gpsStatus === 'on'
+      ? `Live GPS (${nearestHubName})`
+      : gpsStatus === 'locating'
+        ? `Locating… (${nearestHubName})`
+        : nearestHubName;
+
+  const activeBase = isPeak ? settings.peakHourly : settings.offPeakHourly;
+  const activeFlexFloor = settings.offPeakHourly * 0.95;
+
+  const displayVerdict: VerdictDisplay =
+    verdict.tone === 'idle' && verdict.payText === '—'
+      ? {
+          ...verdict,
+          rate: `£${activeBase.toFixed(2)}+`,
+          reason: isPeak
+            ? peakLocked
+              ? `Peak locked (12:00–14:00 & 17:00–19:30) · strict £${settings.peakHourly.toFixed(2)}/hr floor.`
+              : `Peak active (manual) · strict £${settings.peakHourly.toFixed(2)}/hr floor.`
+            : `Off-peak auto: £${settings.offPeakHourly.toFixed(2)}/hr floor (5% flex down to £${activeFlexFloor.toFixed(2)}).`,
+          payText: liveStartText,
+        }
+      : verdict;
 
   const gpsLabel =
     gpsStatus === 'on'
@@ -498,7 +682,9 @@ export default function App() {
           ? 'GPS denied'
           : 'GPS: OFF';
 
-  const peakLabel = `${isPeak ? 'Peak now' : 'Off-peak'}${peakOverride === 'auto' ? '' : ' (M)'}`;
+  const peakLabel = peakLocked
+    ? 'Peak lock'
+    : `${isPeak ? 'Peak now' : 'Off-peak'}${peakOverride === 'auto' ? '' : ' (M)'}`;
 
   return (
     <div className="min-h-screen bg-[#090d16] text-slate-50">
@@ -508,7 +694,7 @@ export default function App() {
             <Zap className="w-4 h-4 text-[#22c55e] shrink-0" />
             <span>RideSense</span>
             <span className="font-mono text-[11px] sm:text-xs font-bold text-[#22c55e] tracking-normal ml-0.5">
-              v1.5
+              v2.5
             </span>
           </div>
 
@@ -529,23 +715,27 @@ export default function App() {
             <button
               type="button"
               onClick={handleCyclePeak}
-              className={`min-h-[38px] px-2.5 sm:px-3 py-1.5 rounded-xl border text-[11px] sm:text-xs font-bold whitespace-nowrap cursor-pointer transition-colors ${
+              className={`min-h-[38px] px-2.5 sm:px-3 py-1.5 rounded-xl border text-[11px] sm:text-xs font-bold flex items-center gap-1 whitespace-nowrap cursor-pointer transition-colors ${
                 isPeak
                   ? 'border-[#ef4444] bg-[#ef4444]/15 text-red-200'
                   : 'border-[#22c55e] bg-[#22c55e]/15 text-emerald-200'
               }`}
             >
-              {peakLabel}
+              {peakLocked && <Lock className="w-3 h-3 shrink-0" />}
+              <span>{peakLabel}</span>
             </button>
           </div>
         </header>
 
-        <div className="rounded-xl bg-[#0e1626] border border-[#23304a] px-3.5 py-2.5 flex items-center justify-between gap-3">
-          <div className="text-[13px] font-bold text-slate-200 tabular-nums truncate">
-            Shift:{' '}
+        <PWAUpdateBanner />
+        <OfflineBanner />
+
+        <div className="rounded-xl bg-[#0e1626] border border-[#23304a] px-3 py-2 flex items-center justify-between gap-2">
+          <div className="text-[12.5px] sm:text-[13px] font-bold text-slate-200 tabular-nums truncate">
             <strong className="text-[#22c55e]">£{shiftStats.earned.toFixed(2)}</strong>
             {' · '}
             {shiftStats.jobs} {shiftStats.jobs === 1 ? 'job' : 'jobs'}
+            {shiftElapsedText ? ` · ${shiftElapsedText}` : ''}
             {' · '}
             £{shiftRate.toFixed(2)}/hr
           </div>
@@ -553,10 +743,14 @@ export default function App() {
           <button
             type="button"
             onClick={handleResetShift}
-            className="min-h-[36px] px-2.5 py-1.5 rounded-lg bg-[#1c273d] border border-[#23304a] text-slate-200 text-xs font-bold flex items-center gap-1 whitespace-nowrap cursor-pointer hover:bg-[#24324d] transition-colors shrink-0"
+            className={`min-h-[36px] px-2.5 py-1.5 rounded-lg border text-xs font-bold flex items-center gap-1 whitespace-nowrap cursor-pointer transition-colors shrink-0 ${
+              confirmReset
+                ? 'bg-[#ef4444] border-[#ef4444] text-white'
+                : 'bg-[#1c273d] border-[#23304a] text-slate-200 hover:bg-[#24324d]'
+            }`}
           >
             <RotateCcw className="w-3 h-3 shrink-0" />
-            <span>Reset</span>
+            <span>{confirmReset ? 'Confirm' : 'Reset'}</span>
           </button>
         </div>
 
@@ -575,7 +769,7 @@ export default function App() {
             )}
 
             <div ref={verdictRef} className="scroll-mt-3">
-              <VerdictCard verdict={verdict} onAccept={handleAcceptOffer} />
+              <VerdictCard verdict={displayVerdict} onAccept={handleAcceptOffer} />
             </div>
 
             <div
@@ -629,6 +823,59 @@ export default function App() {
               </span>
             </button>
 
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleToggleWakeLock}
+                className={`flex-1 min-h-[42px] px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
+                  wakeLockOn
+                    ? 'border-[#f59e0b] bg-[#f59e0b]/15 text-amber-200'
+                    : 'border-[#23304a] bg-[#121928] text-slate-300'
+                }`}
+              >
+                <Sun className="w-3.5 h-3.5 shrink-0" />
+                <span>{wakeLockOn ? 'Screen awake' : 'Keep awake'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowAdvancedSettings((prev) => !prev)}
+                className={`lg:hidden flex-1 min-h-[42px] px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
+                  showAdvancedSettings
+                    ? 'border-[#38bdf8] bg-[#38bdf8]/15 text-slate-50'
+                    : 'border-[#23304a] bg-[#121928] text-slate-300'
+                }`}
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+                <span>{showAdvancedSettings ? 'Hide settings' : 'Settings'}</span>
+              </button>
+            </div>
+
+            {showAdvancedSettings && (
+              <form
+                className="lg:hidden flex gap-2"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  handleRunManualTest();
+                }}
+              >
+                <input
+                  type="text"
+                  value={manualText}
+                  onChange={(e) => setManualText(e.target.value)}
+                  placeholder="e.g. 5.30 McDonald's Kirkley to Cambridge Road"
+                  aria-label="Quick offer input"
+                  className="flex-1 min-w-0 min-h-[44px] rounded-xl bg-[#121928] border border-[#23304a] px-3 py-2 text-sm font-medium text-slate-50 placeholder:text-slate-500 focus:outline-none focus:border-[#38bdf8]"
+                />
+                <button
+                  type="submit"
+                  className="min-h-[44px] px-4 rounded-xl bg-[#38bdf8] text-[#041d2e] text-xs font-extrabold whitespace-nowrap cursor-pointer"
+                >
+                  Check
+                </button>
+              </form>
+            )}
+
             {transcript && (
               <p className="text-xs text-slate-400 text-center min-h-[18px]">
                 {transcript}
@@ -640,6 +887,8 @@ export default function App() {
             <SettingsPanel
               selectedHub={selectedHub}
               onSelectHub={handleSelectHub}
+              gpsStatus={gpsStatus}
+              nearestHubName={nearestHubName}
               returnMode={returnMode}
               onSelectReturnMode={setReturnMode}
               settings={settings}
@@ -650,9 +899,15 @@ export default function App() {
               diagText={diagText}
               diagLoading={diagLoading}
               onRunDiagnostics={handleRunDiagnostics}
+              showAdvanced={showAdvancedSettings}
             />
 
-            <DatasetPanel dataset={dataset} />
+            <DatasetPanel
+              dataset={dataset}
+              onUndoLast={handleUndoLastRide}
+              onDeleteEntry={handleDeleteRide}
+              onImportEntries={handleImportEntries}
+            />
           </div>
         </main>
       </div>

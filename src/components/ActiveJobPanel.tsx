@@ -1,4 +1,5 @@
 import { Bike, Check, Flag, MapPin, Mic, Navigation, ShoppingBag, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { bikeMapUrl } from '../data/lowestoft';
 import type { ActiveJob } from '../types';
 
@@ -21,17 +22,28 @@ export function ActiveJobPanel({
   onDelivered,
   onCancel,
 }: ActiveJobPanelProps) {
-  const elapsedMins = Math.max(0, Math.floor((nowTs - job.startedAt) / 60000));
+  const [confirmCancel, setConfirmCancel] = useState(false);
+
+  useEffect(() => {
+    if (!confirmCancel) return;
+    const id = window.setTimeout(() => setConfirmCancel(false), 3000);
+    return () => window.clearTimeout(id);
+  }, [confirmCancel]);
+
+  const elapsedSecs = Math.max(0, Math.floor((nowTs - job.startedAt) / 1000));
+  const elapsedMins = Math.floor(elapsedSecs / 60);
+  const elapsedRemSecs = String(elapsedSecs % 60).padStart(2, '0');
   const pickedMins = job.pickedUpAt
     ? Math.max(1, Math.round((job.pickedUpAt - job.startedAt) / 60000))
     : null;
 
   const custVal = job.custAddr.trim();
-  const custQuery = custVal
+  const hasCustAddr = custVal.length > 0;
+  const custQuery = hasCustAddr
     ? custVal.toLowerCase().includes('lowestoft')
       ? custVal
       : `${custVal}, Lowestoft, UK`
-    : 'Lowestoft, UK';
+    : '';
 
   return (
     <section className="rounded-2xl border-2 border-[#38bdf8] bg-[#0e192d] p-4 flex flex-col gap-3">
@@ -43,7 +55,7 @@ export function ActiveJobPanel({
           </h2>
         </div>
         <span className="font-mono text-sm font-bold text-[#f59e0b] tabular-nums shrink-0">
-          {elapsedMins}m
+          {elapsedMins}:{elapsedRemSecs}
         </span>
       </div>
 
@@ -87,15 +99,26 @@ export function ActiveJobPanel({
           <span>Customer addr</span>
         </button>
 
-        <a
-          href={bikeMapUrl(custQuery)}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="min-h-[46px] px-3 py-2.5 rounded-xl bg-[#38bdf8] text-[#041d2e] font-bold text-sm flex items-center justify-center gap-1.5 whitespace-nowrap active:scale-[0.98] transition-transform"
-        >
-          <MapPin className="w-4 h-4 shrink-0" />
-          <span>Map customer</span>
-        </a>
+        {hasCustAddr ? (
+          <a
+            href={bikeMapUrl(custQuery)}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="min-h-[46px] px-3 py-2.5 rounded-xl bg-[#38bdf8] text-[#041d2e] font-bold text-sm flex items-center justify-center gap-1.5 whitespace-nowrap active:scale-[0.98] transition-transform"
+          >
+            <MapPin className="w-4 h-4 shrink-0" />
+            <span>Map customer</span>
+          </a>
+        ) : (
+          <button
+            type="button"
+            disabled
+            className="min-h-[46px] px-3 py-2.5 rounded-xl bg-[#121928] border border-[#23304a] text-slate-500 font-bold text-sm flex items-center justify-center gap-1.5 whitespace-nowrap cursor-not-allowed"
+          >
+            <MapPin className="w-4 h-4 shrink-0" />
+            <span>Map customer</span>
+          </button>
+        )}
       </div>
 
       <input
@@ -119,11 +142,22 @@ export function ActiveJobPanel({
 
         <button
           type="button"
-          onClick={onCancel}
-          className="min-h-[46px] px-3 py-2.5 rounded-xl bg-[#261620] border border-[#ef4444]/40 text-red-300 font-bold text-sm flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer active:scale-[0.98] transition-transform"
+          onClick={() => {
+            if (confirmCancel) {
+              setConfirmCancel(false);
+              onCancel();
+            } else {
+              setConfirmCancel(true);
+            }
+          }}
+          className={`min-h-[46px] px-3 py-2.5 rounded-xl border font-bold text-sm flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer active:scale-[0.98] transition-colors ${
+            confirmCancel
+              ? 'bg-[#ef4444] border-[#ef4444] text-white'
+              : 'bg-[#261620] border-[#ef4444]/40 text-red-300'
+          }`}
         >
           <X className="w-4 h-4 shrink-0" />
-          <span>Cancel</span>
+          <span>{confirmCancel ? 'Tap to confirm' : 'Cancel'}</span>
         </button>
       </div>
     </section>

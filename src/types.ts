@@ -32,7 +32,8 @@ export type SpeechTarget = 'offer' | 'customer';
 export type VerdictTone = 'idle' | 'routing' | 'take' | 'borderline' | 'skip';
 
 export interface RideSettings {
-  minHourly: number;
+  offPeakHourly: number;
+  peakHourly: number;
   maxApproach: number;
   returnTrigger: number;
   defaultDeadhead: number;

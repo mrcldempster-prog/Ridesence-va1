@@ -2,10 +2,13 @@ import { Play, Wrench } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { HUB_BUTTONS } from '../data/lowestoft';
 import type { HubKey, ReturnMode, RideSettings } from '../types';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface SettingsPanelProps {
   selectedHub: HubKey;
   onSelectHub: (hub: HubKey) => void;
+  gpsStatus: 'off' | 'locating' | 'on' | 'denied';
+  nearestHubName: string;
   returnMode: ReturnMode;
   onSelectReturnMode: (mode: ReturnMode) => void;
   settings: RideSettings;
@@ -16,24 +19,30 @@ interface SettingsPanelProps {
   diagText: string | null;
   diagLoading: boolean;
   onRunDiagnostics: () => void;
+  showAdvanced: boolean;
 }
 
 const SETTING_FIELDS: {
   key: keyof RideSettings;
   label: string;
   step: string;
+  min: number;
+  fullWidth?: boolean;
 }[] = [
-  { key: 'minHourly', label: 'Min hourly floor (£/hr)', step: '0.01' },
-  { key: 'maxApproach', label: 'Long approach warn (mi)', step: '0.1' },
-  { key: 'returnTrigger', label: 'Fallback trigger (mi ≥)', step: '0.1' },
-  { key: 'defaultDeadhead', label: 'Fallback return (mi)', step: '0.1' },
-  { key: 'avgSpeed', label: 'E-bike speed (mph)', step: '0.5' },
-  { key: 'bufferMins', label: 'Lock + drop buffer (mins)', step: '1' },
+  { key: 'offPeakHourly', label: 'Off-peak floor (£/hr)', step: '0.10', min: 1 },
+  { key: 'peakHourly', label: 'Peak floor (£/hr)', step: '0.10', min: 1 },
+  { key: 'maxApproach', label: 'Long approach warn (mi)', step: '0.1', min: 0.1 },
+  { key: 'avgSpeed', label: 'E-bike speed (mph)', step: '0.5', min: 1 },
+  { key: 'returnTrigger', label: 'Fallback trigger (mi ≥)', step: '0.1', min: 0.1 },
+  { key: 'defaultDeadhead', label: 'Fallback return (mi)', step: '0.1', min: 0 },
+  { key: 'bufferMins', label: 'Lock + drop buffer (mins)', step: '1', min: 0, fullWidth: true },
 ];
 
 export function SettingsPanel({
   selectedHub,
   onSelectHub,
+  gpsStatus,
+  nearestHubName,
   returnMode,
   onSelectReturnMode,
   settings,
@@ -44,9 +53,12 @@ export function SettingsPanel({
   diagText,
   diagLoading,
   onRunDiagnostics,
+  showAdvanced,
 }: SettingsPanelProps) {
+  const [showManualHubs, setShowManualHubs] = useState(false);
   const [drafts, setDrafts] = useState<Record<keyof RideSettings, string>>(() => ({
-    minHourly: String(settings.minHourly),
+    offPeakHourly: String(settings.offPeakHourly),
+    peakHourly: String(settings.peakHourly),
     maxApproach: String(settings.maxApproach),
     returnTrigger: String(settings.returnTrigger),
     defaultDeadhead: String(settings.defaultDeadhead),
@@ -56,7 +68,8 @@ export function SettingsPanel({
 
   useEffect(() => {
     setDrafts({
-      minHourly: String(settings.minHourly),
+      offPeakHourly: String(settings.offPeakHourly),
+      peakHourly: String(settings.peakHourly),
       maxApproach: String(settings.maxApproach),
       returnTrigger: String(settings.returnTrigger),
       defaultDeadhead: String(settings.defaultDeadhead),
@@ -64,7 +77,8 @@ export function SettingsPanel({
       bufferMins: String(settings.bufferMins),
     });
   }, [
-    settings.minHourly,
+    settings.offPeakHourly,
+    settings.peakHourly,
     settings.maxApproach,
     settings.returnTrigger,
     settings.defaultDeadhead,
@@ -72,80 +86,121 @@ export function SettingsPanel({
     settings.bufferMins,
   ]);
 
+  const gpsLocked = gpsStatus === 'on';
+
   return (
     <div className="flex flex-col gap-3">
       <section className="rounded-2xl border border-[#23304a] bg-[#121928] p-4 flex flex-col gap-2.5">
-        <div className="text-xs font-medium text-slate-400">
-          Current area (GPS overrides when locked)
+        <div className="flex items-center justify-between gap-2">
+          <div className="text-xs font-medium text-slate-300 min-w-0 truncate">
+            {gpsLocked ? (
+              <>
+                <span className="text-[#38bdf8] font-bold">Live GPS</span>
+                {' · '}
+                <span>{nearestHubName}</span>
+              </>
+            ) : gpsStatus === 'locating' ? (
+              'Locating GPS… pick area as backup'
+            ) : (
+              'Current area (manual)'
+            )}
+          </div>
+
+          {gpsLocked && (
+            <button
+              type="button"
+              onClick={() => setShowManualHubs((prev) => !prev)}
+              className="text-xs font-bold text-slate-300 hover:text-slate-50 underline underline-offset-2 whitespace-nowrap cursor-pointer shrink-0"
+            >
+              {showManualHubs ? 'Hide' : 'Override'}
+            </button>
+          )}
         </div>
-        <div className="grid grid-cols-3 gap-1.5">
-          {HUB_BUTTONS.map((btn) => {
-            const active = selectedHub === btn.key;
-            return (
-              <button
-                key={btn.key}
-                type="button"
-                onClick={() => onSelectHub(btn.key)}
-                className={`min-h-[42px] px-2 py-2 rounded-xl border text-xs font-bold whitespace-nowrap cursor-pointer transition-colors ${
-                  active
-                    ? 'border-[#22c55e] bg-[#22c55e]/15 text-emerald-200'
-                    : 'border-[#23304a] bg-[#090d16] text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                {btn.label}
-              </button>
-            );
-          })}
-        </div>
+
+        {(!gpsLocked || showManualHubs) && (
+          <div className="grid grid-cols-3 gap-1.5">
+            {HUB_BUTTONS.map((btn) => {
+              const active = selectedHub === btn.key;
+              return (
+                <button
+                  key={btn.key}
+                  type="button"
+                  onClick={() => onSelectHub(btn.key)}
+                  className={`min-h-[42px] px-2 py-2 rounded-xl border text-xs font-bold whitespace-nowrap cursor-pointer transition-colors ${
+                    btn.key === 'none' ? 'col-span-3 ' : ''
+                  }${
+                    active
+                      ? 'border-[#22c55e] bg-[#22c55e]/15 text-emerald-200'
+                      : 'border-[#23304a] bg-[#090d16] text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {btn.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
       </section>
 
-      <div className="grid grid-cols-3 gap-1.5">
-        {[
-          { key: 'auto' as const, label: 'Auto return' },
-          { key: 'forceOut' as const, label: 'Force +1 mi' },
-          { key: 'forceIn' as const, label: 'Force 0 mi' },
-        ].map((item) => {
-          const active = returnMode === item.key;
-          return (
-            <button
-              key={item.key}
-              type="button"
-              onClick={() => onSelectReturnMode(item.key)}
-              className={`min-h-[44px] px-2 py-2 rounded-xl border text-xs font-bold whitespace-nowrap cursor-pointer transition-colors ${
-                active
-                  ? 'border-[#38bdf8] bg-[#38bdf8]/15 text-slate-50'
-                  : 'border-[#23304a] bg-[#090d16] text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              {item.label}
-            </button>
-          );
-        })}
-      </div>
-
-      <section className="rounded-2xl border border-[#23304a] bg-[#121928] p-4 flex flex-col gap-3">
+      <section
+        className={`rounded-2xl border border-[#23304a] bg-[#121928] p-4 flex-col gap-3 ${
+          showAdvanced ? 'flex' : 'hidden lg:flex'
+        }`}
+      >
+        <div>
+          <div className="text-[11px] font-medium text-slate-400 mb-1.5">
+            Return ride override (auto by default)
+          </div>
+          <div className="grid grid-cols-3 gap-1.5">
+            {[
+              { key: 'auto' as const, label: 'Auto' },
+              { key: 'forceOut' as const, label: 'Force +1 mi' },
+              { key: 'forceIn' as const, label: 'Force 0 mi' },
+            ].map((item) => {
+              const active = returnMode === item.key;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => onSelectReturnMode(item.key)}
+                  className={`min-h-[40px] px-2 py-1.5 rounded-xl border text-xs font-bold whitespace-nowrap cursor-pointer transition-colors ${
+                    active
+                      ? 'border-[#38bdf8] bg-[#38bdf8]/15 text-slate-50'
+                      : 'border-[#23304a] bg-[#090d16] text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
         <div className="grid grid-cols-2 gap-2.5">
           {SETTING_FIELDS.map((field) => (
-            <label key={field.key} className="block">
+            <label
+              key={field.key}
+              className={`block ${field.fullWidth ? 'col-span-2' : ''}`}
+            >
               <span className="block text-[11px] font-medium text-slate-400 mb-1">
                 {field.label}
               </span>
               <input
                 type="number"
                 inputMode="decimal"
+                min={field.min}
                 step={field.step}
                 value={drafts[field.key]}
                 onChange={(e) => {
                   const raw = e.target.value;
                   setDrafts((prev) => ({ ...prev, [field.key]: raw }));
                   const val = parseFloat(raw);
-                  if (Number.isFinite(val)) {
+                  if (Number.isFinite(val) && val >= field.min) {
                     onUpdateSetting(field.key, val);
                   }
                 }}
                 onBlur={() => {
                   const val = parseFloat(drafts[field.key]);
-                  if (!Number.isFinite(val)) {
+                  if (!Number.isFinite(val) || val < field.min) {
                     setDrafts((prev) => ({
                       ...prev,
                       [field.key]: String(settings[field.key]),
@@ -182,15 +237,13 @@ export function SettingsPanel({
           </button>
         </form>
 
-        <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#23304a]/70">
-          <span className="text-xs text-slate-400">
-            Check map & street API connectivity
-          </span>
+        <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#23304a]/70 flex-wrap">
+          <PWAInstallButton />
           <button
             type="button"
             onClick={onRunDiagnostics}
             disabled={diagLoading}
-            className="min-h-[40px] px-3 rounded-xl bg-[#1c273d] border border-[#23304a] text-slate-100 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer hover:bg-[#24324d] disabled:opacity-60 transition-colors"
+            className="min-h-[40px] px-3 rounded-xl bg-[#1c273d] border border-[#23304a] text-slate-100 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer hover:bg-[#24324d] disabled:opacity-60 transition-colors ml-auto"
           >
             <Wrench className="w-3.5 h-3.5 shrink-0" />
             <span>{diagLoading ? 'Testing...' : 'Test APIs'}</span>
