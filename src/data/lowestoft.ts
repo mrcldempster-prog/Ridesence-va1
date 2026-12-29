@@ -84,7 +84,7 @@ export const VENDORS: Vendor[] = [
   { keys: ['greggs', 'gregs'], name: 'Greggs London Rd', lat: 52.476, lon: 1.7522, offWait: 4, peakWait: 7, type: 'quick', mapDest: 'Greggs, London Road North, Lowestoft NR32 1BH' },
   { keys: ['subway'], name: 'Subway North Quay', lat: 52.4785, lon: 1.7335, offWait: 4, peakWait: 7, type: 'quick', mapDest: 'Subway, North Quay Retail Park, Lowestoft NR32 2ED' },
   { keys: ['dominos', 'domino'], name: "Domino's Lowestoft", lat: 52.474, lon: 1.75, offWait: 6, peakWait: 12, type: 'fastfood', mapDest: "Domino's Pizza, Lowestoft" },
-  { keys: ['co-op', 'coop'], name: 'Co-op Lowestoft', lat: 52.475, lon: 1.751, offWait: 4, peakWait: 6, type: 'quick', mapDest: 'Co-op Food, Lowestoft' },
+  { keys: ['co-op', 'co op', 'coop'], name: 'Co-op Lowestoft', lat: 52.475, lon: 1.751, offWait: 4, peakWait: 6, type: 'quick', mapDest: 'Co-op Food, Lowestoft' },
 ];
 
 export const DEFAULT_VENDOR: Vendor = {

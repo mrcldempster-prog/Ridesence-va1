@@ -725,7 +725,7 @@ export default function App() {
             <Zap className="w-4 h-4 text-[#22c55e] shrink-0" />
             <span>RideSense</span>
             <span className="font-mono text-[11px] sm:text-xs font-bold text-[#22c55e] tracking-normal ml-0.5">
-              v2.7
+              v2.8
             </span>
           </div>
 

@@ -129,18 +129,24 @@ export function parseOfferTranscript(rawText: string): ParsedOfferInput {
     }
   }
 
-  // Handle trailing pay spoken after the street without a £ sign (e.g. "McDonald's to Yarmouth Road 5.80")
+  // Handle trailing pay spoken after the street without a £ sign (e.g. "McDonald's to Yarmouth Road 5.80" or "for 10")
   if (pay === null && dropQuery) {
-    const trailingPay =
-      dropQuery.match(/^(.*?)\s+(\d{1,2})\s+(\d{2})$/) ||
-      dropQuery.match(/^(.*?)\s+(\d{1,2}\.\d{1,2})$/);
-    if (trailingPay && trailingPay[1].trim().length >= 2) {
-      if (trailingPay[3] !== undefined) {
-        pay = parseFloat(`${trailingPay[2]}.${trailingPay[3]}`);
-      } else {
-        pay = parseFloat(trailingPay[2]);
+    const trailingFor = dropQuery.match(/^(.*?)\s+for\s+(0[1-9]|[1-9]\d)$/i);
+    if (trailingFor && trailingFor[1].trim().length >= 2) {
+      pay = parseFloat(`4.${trailingFor[2]}`);
+      dropQuery = trailingFor[1].trim();
+    } else {
+      const trailingPay =
+        dropQuery.match(/^(.*?)\s+(\d{1,2})\s+(\d{2})$/) ||
+        dropQuery.match(/^(.*?)\s+(\d{1,2}\.\d{1,2})$/);
+      if (trailingPay && trailingPay[1].trim().length >= 2) {
+        if (trailingPay[3] !== undefined) {
+          pay = parseFloat(`${trailingPay[2]}.${trailingPay[3]}`);
+        } else {
+          pay = parseFloat(trailingPay[2]);
+        }
+        dropQuery = trailingPay[1].trim();
       }
-      dropQuery = trailingPay[1].trim();
     }
   }
 
