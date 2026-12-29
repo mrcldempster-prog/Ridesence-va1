@@ -506,6 +506,9 @@ export default function App() {
           <div className="flex items-center gap-1.5 font-extrabold text-lg tracking-tight whitespace-nowrap shrink-0">
             <Zap className="w-4 h-4 text-[#22c55e] shrink-0" />
             <span>RideSense</span>
+            <span className="font-mono text-xs font-bold text-[#22c55e] tracking-normal ml-0.5">
+              v1.3
+            </span>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
