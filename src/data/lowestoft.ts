@@ -21,6 +21,36 @@ export const HUB_BUTTONS: { key: HubKey; label: string }[] = [
   { key: 'oulton', label: 'Oulton' },
 ];
 
+export type RoughAreaKey =
+  | 'near'
+  | 'town'
+  | 'kirkley'
+  | 'northquay'
+  | 'leisure'
+  | 'tower'
+  | 'oulton'
+  | 'pakefield'
+  | 'carlton';
+
+export interface RoughAreaOption {
+  key: RoughAreaKey;
+  label: string;
+  lat: number | null;
+  lon: number | null;
+}
+
+export const ROUGH_PICKUP_AREAS: RoughAreaOption[] = [
+  { key: 'near', label: 'Near (0 mi)', lat: null, lon: null },
+  { key: 'town', label: 'Town', lat: HUBS.town.lat, lon: HUBS.town.lon },
+  { key: 'kirkley', label: 'Kirkley', lat: HUBS.kirkley.lat, lon: HUBS.kirkley.lon },
+  { key: 'northquay', label: 'N. Quay', lat: HUBS.northquay.lat, lon: HUBS.northquay.lon },
+  { key: 'leisure', label: 'Leisure', lat: HUBS.leisure.lat, lon: HUBS.leisure.lon },
+  { key: 'tower', label: 'Tower Rd', lat: HUBS.tower.lat, lon: HUBS.tower.lon },
+  { key: 'oulton', label: 'Oulton', lat: HUBS.oulton.lat, lon: HUBS.oulton.lon },
+  { key: 'pakefield', label: 'Pakefield', lat: 52.4565, lon: 1.7375 },
+  { key: 'carlton', label: 'Carlton', lat: 52.4495, lon: 1.699 },
+];
+
 export const LOCAL_STREETS: Record<string, StreetPoint> = {
   'alexandra road': { lat: 52.478, lon: 1.7506, label: 'Alexandra Road' },
   'cambridge road': { lat: 52.4844, lon: 1.7514, label: 'Cambridge Road' },
@@ -104,4 +134,7 @@ export const DEFAULT_SETTINGS: RideSettings = {
   defaultDeadhead: 1.0,
   avgSpeed: 12.0,
   bufferMins: 4,
+  roadFactor: 1.3,
+  maxOfferMiles: 2.0,
+  minStackPay: 7.0,
 };

@@ -33,11 +33,14 @@ const SETTING_FIELDS: {
 }[] = [
   { key: 'offPeakHourly', label: 'Off-peak floor (£/hr)', step: '0.10', min: 1 },
   { key: 'peakHourly', label: 'Peak floor (£/hr)', step: '0.10', min: 1 },
-  { key: 'maxApproach', label: 'Long approach warn (mi)', step: '0.1', min: 0.1 },
+  { key: 'maxApproach', label: 'Max to shop (mi ≥)', step: '0.1', min: 0 },
   { key: 'avgSpeed', label: 'E-bike speed (mph)', step: '0.5', min: 1 },
   { key: 'returnTrigger', label: 'Fallback trigger (mi ≥)', step: '0.1', min: 0.1 },
   { key: 'defaultDeadhead', label: 'Fallback return (mi)', step: '0.1', min: 0 },
-  { key: 'bufferMins', label: 'Lock + drop buffer (mins)', step: '1', min: 0, fullWidth: true },
+  { key: 'bufferMins', label: 'Lock + drop buffer (mins)', step: '1', min: 0 },
+  { key: 'roadFactor', label: 'App miles → road (×)', step: '0.05', min: 1 },
+  { key: 'maxOfferMiles', label: 'Max job miles (app)', step: '0.1', min: 0 },
+  { key: 'minStackPay', label: 'Min stack pay (£)', step: '0.5', min: 0 },
 ];
 
 export function SettingsPanel({
@@ -68,6 +71,9 @@ export function SettingsPanel({
     defaultDeadhead: String(settings.defaultDeadhead),
     avgSpeed: String(settings.avgSpeed),
     bufferMins: String(settings.bufferMins),
+    roadFactor: String(settings.roadFactor),
+    maxOfferMiles: String(settings.maxOfferMiles),
+    minStackPay: String(settings.minStackPay),
   }));
 
   useEffect(() => {
@@ -79,6 +85,9 @@ export function SettingsPanel({
       defaultDeadhead: String(settings.defaultDeadhead),
       avgSpeed: String(settings.avgSpeed),
       bufferMins: String(settings.bufferMins),
+      roadFactor: String(settings.roadFactor),
+      maxOfferMiles: String(settings.maxOfferMiles),
+      minStackPay: String(settings.minStackPay),
     });
   }, [
     settings.offPeakHourly,
@@ -88,6 +97,9 @@ export function SettingsPanel({
     settings.defaultDeadhead,
     settings.avgSpeed,
     settings.bufferMins,
+    settings.roadFactor,
+    settings.maxOfferMiles,
+    settings.minStackPay,
   ]);
 
   const gpsLocked = gpsStatus === 'on';

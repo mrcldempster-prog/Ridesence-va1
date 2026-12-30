@@ -37,6 +37,9 @@ export interface RideSettings {
   defaultDeadhead: number;
   avgSpeed: number;
   bufferMins: number;
+  roadFactor: number;
+  maxOfferMiles: number;
+  minStackPay: number;
 }
 
 export interface ShiftStats {

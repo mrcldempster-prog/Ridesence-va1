@@ -290,6 +290,280 @@ export function getCalibratedWaitMins(
   return { waitMins: blended, learned: true, samples: matching.length };
 }
 
+function computeOfferResult(params: {
+  vendor: Vendor;
+  pay: number;
+  approachMiles: number;
+  appSource: string;
+  appExact: boolean;
+  offerMiles: number;
+  offerMilesNote?: string;
+  quotedMiles?: number;
+  isStack?: boolean;
+  jobExact: boolean;
+  deadhead: number;
+  endZoneText: string;
+  dropLabel: string;
+  peak: boolean;
+  startSource: string;
+  settings: RideSettings;
+  dataset: DatasetEntry[];
+}): { verdict: VerdictDisplay; offer: OfferSnapshot; spoken: string } {
+  const {
+    vendor,
+    pay,
+    approachMiles,
+    appSource,
+    appExact,
+    offerMiles,
+    offerMilesNote,
+    quotedMiles,
+    isStack = false,
+    jobExact,
+    deadhead,
+    endZoneText,
+    dropLabel,
+    peak,
+    startSource,
+    settings,
+    dataset,
+  } = params;
+
+  const { waitMins, learned: waitLearned, samples: waitSamples } = getCalibratedWaitMins(
+    vendor,
+    peak,
+    dataset,
+    settings.avgSpeed || 12.0
+  );
+
+  const speed = settings.avgSpeed || 12.0;
+  const buffer = Number.isFinite(settings.bufferMins) ? settings.bufferMins : 4;
+  const baseHourly = peak ? (settings.peakHourly || 13.5) : (settings.offPeakHourly || 12.0);
+  const maxApproach = Number.isFinite(settings.maxApproach) ? settings.maxApproach : 1.5;
+  const maxOfferMiles = Number.isFinite(settings.maxOfferMiles) ? settings.maxOfferMiles : 2.0;
+  const minStackPay = Number.isFinite(settings.minStackPay) ? settings.minStackPay : 7.0;
+  const checkMiles = quotedMiles ?? offerMiles;
+  const stackExtraMins = isStack ? 6 : 0;
+
+  // Always count full approach ride time, trimming only partial kitchen overlap
+  const approachMins = (approachMiles / speed) * 60;
+  const effectiveWait = approachMiles > 0.2 ? Math.max(2, waitMins - approachMins * 0.5) : waitMins;
+  const deliveryRetMins = ((offerMiles + deadhead) / speed) * 60;
+  const totalMins = Math.max(
+    1,
+    Math.round(approachMins + effectiveWait + deliveryRetMins + buffer + stackExtraMins)
+  );
+
+  const trueRate = (pay / totalMins) * 60;
+  const quietFloor = Math.max(9.5, +(baseHourly - 2.0).toFixed(2));
+  const minPayNeeded = (baseHourly * totalMins) / 60;
+
+  let label: string;
+  let tone: VerdictDisplay['tone'];
+  let spoken: string;
+  let flexNote = '';
+
+  const hitPeakSuper = peak && vendor.type === 'supermarket';
+  const hitShortStack = isStack && minStackPay > 0 && pay < minStackPay;
+  const hitOverMiles = maxOfferMiles > 0 && checkMiles > maxOfferMiles + 0.001;
+  const hitFarShop = maxApproach > 0 && approachMiles >= maxApproach - 0.001;
+
+  if (hitPeakSuper) {
+    label = 'NO-GO (PEAK)';
+    tone = 'skip';
+    spoken = `Skip! Peak time supermarket at ${vendor.name}.`;
+  } else if (hitShortStack) {
+    label = `SKIP (STACK < £${minStackPay.toFixed(0)})`;
+    tone = 'skip';
+    flexNote = ` · Stack needs £${minStackPay.toFixed(2)}+`;
+    spoken = `Skip stack under ${minStackPay.toFixed(0)} pounds.`;
+  } else if (hitOverMiles) {
+    label = `SKIP (> ${maxOfferMiles.toFixed(1)} mi)`;
+    tone = 'skip';
+    flexNote = ` · Over ${maxOfferMiles.toFixed(1)} mi cap`;
+    spoken = `Skip! ${checkMiles.toFixed(1)} miles is over your ${maxOfferMiles.toFixed(1)} mile limit.`;
+  } else if (hitFarShop) {
+    label = 'SKIP (FAR SHOP)';
+    tone = 'skip';
+    flexNote = ` · ${approachMiles.toFixed(1)} mi to shop (≥ ${maxApproach.toFixed(1)})`;
+    spoken = `Skip! ${approachMiles.toFixed(1)} miles to shop is too far.`;
+  } else if (trueRate >= baseHourly) {
+    label = 'TAKE IT';
+    tone = 'take';
+    spoken = `Take it. ${trueRate.toFixed(2)} an hour. ${approachMiles} to shop, ${offerMiles} job, ${totalMins} minutes total.`;
+  } else if (trueRate >= quietFloor) {
+    label = 'IF QUIET';
+    tone = 'borderline';
+    flexNote = ` · Quiet filler (min £${quietFloor.toFixed(2)}/hr)`;
+    spoken = `Take if quiet. ${trueRate.toFixed(2)} an hour, ${totalMins} minutes total.`;
+  } else {
+    label = 'SKIP';
+    tone = 'skip';
+    spoken = `Skip. Only ${trueRate.toFixed(2)} an hour for ${totalMins} minutes. Need ${minPayNeeded.toFixed(2)}.`;
+  }
+
+  const routeSourceTag = appExact || jobExact ? 'Road' : 'Est';
+
+  const offer: OfferSnapshot = {
+    vendorName: vendor.name,
+    pay,
+    approachMiles,
+    offerMiles,
+    deadhead,
+    estMins: totalMins,
+    estHourly: trueRate,
+    isPeak: peak,
+    dropLabel,
+  };
+
+  const waitNote = waitLearned ? `learned from ${waitSamples}` : 'est';
+  const offerMins = (offerMiles / speed) * 60;
+  const returnMins = (deadhead / speed) * 60;
+  const overlapTrimmed = approachMiles > 0.2 && effectiveWait < waitMins;
+  const fmtMins = (m: number) => `${m.toFixed(1).replace(/\.0$/, '')}m`;
+  const floorLabel = `Target (If quiet £${quietFloor.toFixed(2)}+)`;
+  const hardSkip = hitPeakSuper || hitShortStack || hitOverMiles || hitFarShop;
+  const floorHighlight: 'good' | 'warn' | 'bad' = hardSkip
+    ? 'bad'
+    : trueRate >= baseHourly
+      ? 'good'
+      : trueRate >= quietFloor
+        ? 'warn'
+        : 'bad';
+
+  // Warn on known slow shops (e.g. Burger King) or any shop whose collected waits stay >= 12m on arrival
+  const isKnownSlow = vendor.type === 'always_slow';
+  const isLearnedSlow = waitLearned && waitMins >= 12;
+  let warning: string | undefined;
+  if ((isKnownSlow || isLearnedSlow) && effectiveWait >= 12) {
+    warning = isKnownSlow
+      ? `Slow wait: ${vendor.name} usually 15m+ (~${Math.round(effectiveWait)}m left on arrival)`
+      : `Slow wait flagged from ${waitSamples} rides (~${Math.round(effectiveWait)}m left on arrival)`;
+    if (tone !== 'skip') {
+      spoken = `${spoken} Heads up, long wait of about ${Math.round(effectiveWait)} minutes.`;
+    }
+  }
+
+  return {
+    verdict: {
+      tone,
+      label,
+      rate: `£${trueRate.toFixed(2)}/hr`,
+      reason: `${vendor.name} (~${Math.round(effectiveWait)}m wait, ${waitNote})${flexNote} · ${Math.round(approachMins)}m to shop · Min £${minPayNeeded.toFixed(2)}`,
+      payText: `£${pay.toFixed(2)} (${startSource})`,
+      milesText: `${routeSourceTag} · ${approachMiles} + ${offerMiles} + ${deadhead} mi`,
+      timeText: `${totalMins} mins`,
+      endZoneText,
+      canLog: true,
+      warning,
+      breakdown: [
+        { label: 'Offer pay', value: `£${pay.toFixed(2)}` },
+        { label: `To shop (${approachMiles} mi · ${appSource} @ ${speed} mph)`, value: fmtMins(approachMins) },
+        {
+          label: `Counter wait (${waitNote}${overlapTrimmed ? `, from ${waitMins}m` : ''})`,
+          value: fmtMins(effectiveWait),
+        },
+        {
+          label: `Drop ride (${offerMilesNote || `${offerMiles} mi`} @ ${speed} mph)`,
+          value: fmtMins(offerMins),
+        },
+        { label: `Return hub (${deadhead} mi)`, value: fmtMins(returnMins) },
+        {
+          label: isStack ? 'Lock + 2nd drop stack buffer' : 'Lock + drop buffer',
+          value: fmtMins(buffer + stackExtraMins),
+        },
+        { label: 'Total time (rounded)', value: `${totalMins}m`, highlight: 'total' },
+        {
+          label: `£${pay.toFixed(2)} ÷ ${totalMins}m × 60`,
+          value: `£${trueRate.toFixed(2)}/hr`,
+          highlight: floorHighlight,
+        },
+        {
+          label: floorLabel,
+          value: `£${baseHourly.toFixed(2)}/hr · min £${minPayNeeded.toFixed(2)}`,
+        },
+      ],
+    },
+    offer,
+    spoken,
+  };
+}
+
+export function evaluateQuickOffer(params: {
+  pay: number;
+  vendor: Vendor;
+  offerMiles: number;
+  approachMiles: number;
+  appSource: string;
+  appExact: boolean;
+  peak: boolean;
+  startSource: string;
+  returnMode: ReturnMode;
+  settings: RideSettings;
+  dataset?: DatasetEntry[];
+  isStack?: boolean;
+}): { verdict: VerdictDisplay; offer: OfferSnapshot; spoken: string } {
+  const {
+    pay,
+    vendor,
+    offerMiles,
+    approachMiles,
+    appSource,
+    appExact,
+    peak,
+    startSource,
+    returnMode,
+    settings,
+    dataset = [],
+    isStack = false,
+  } = params;
+
+  const factor = Number.isFinite(settings.roadFactor) && settings.roadFactor >= 1
+    ? settings.roadFactor
+    : 1;
+  const roadMiles = +(offerMiles * factor).toFixed(2);
+  const pctPad = Math.round((factor - 1) * 100);
+  const offerMilesNote =
+    factor > 1.001
+      ? `${offerMiles.toFixed(1)} → ${roadMiles} mi (+${pctPad}%)`
+      : `${roadMiles} mi`;
+
+  const trigger = Number.isFinite(settings.returnTrigger) ? settings.returnTrigger : 2.5;
+  const retPen = Number.isFinite(settings.defaultDeadhead) ? settings.defaultDeadhead : 1.0;
+
+  let deadhead = 0;
+  let endZoneText = `Rule (${roadMiles >= trigger ? `+${retPen} mi` : '0 mi'})`;
+  if (returnMode === 'forceOut') {
+    deadhead = retPen;
+    endZoneText = `Forced +${retPen} mi`;
+  } else if (returnMode === 'forceIn') {
+    deadhead = 0;
+    endZoneText = 'Forced 0 mi';
+  } else {
+    deadhead = roadMiles >= trigger ? retPen : 0;
+  }
+
+  return computeOfferResult({
+    vendor,
+    pay,
+    approachMiles,
+    appSource,
+    appExact,
+    offerMiles: roadMiles,
+    offerMilesNote,
+    quotedMiles: offerMiles,
+    isStack,
+    jobExact: false,
+    deadhead,
+    endZoneText,
+    dropLabel: '',
+    peak,
+    startSource,
+    settings,
+    dataset,
+  });
+}
+
 export async function evaluateOffer(params: {
   parsed: ParsedOfferInput;
   peak: boolean;
@@ -320,12 +594,6 @@ export async function evaluateOffer(params: {
   }
 
   const vendor = resolveVendor(parsed.workText, fromPos);
-  const { waitMins, learned: waitLearned, samples: waitSamples } = getCalibratedWaitMins(
-    vendor,
-    peak,
-    dataset,
-    settings.avgSpeed || 12.0
-  );
 
   const [appRes, dropGeo] = await Promise.all([
     vendor.lat !== null && vendor.lon !== null && fromPos
@@ -334,7 +602,6 @@ export async function evaluateOffer(params: {
     parsed.dropQuery ? geocodeLowestoft(parsed.dropQuery) : Promise.resolve(null),
   ]);
 
-  const approachMiles = appRes.miles;
   let offerMiles = parsed.spokenMiles;
   let jobExact = false;
 
@@ -395,129 +662,22 @@ export async function evaluateOffer(params: {
     deadhead = offerMiles >= trigger ? retPen : 0;
   }
 
-  const speed = settings.avgSpeed || 12.0;
-  const buffer = Number.isFinite(settings.bufferMins) ? settings.bufferMins : 4;
-  const baseHourly = peak ? (settings.peakHourly || 13.5) : (settings.offPeakHourly || 12.0);
-  const maxApproach = settings.maxApproach || 1.5;
-
-  // Always count full approach ride time, trimming only partial kitchen overlap
-  const approachMins = (approachMiles / speed) * 60;
-  const effectiveWait = approachMiles > 0.2 ? Math.max(2, waitMins - approachMins * 0.5) : waitMins;
-  const deliveryRetMins = ((offerMiles + deadhead) / speed) * 60;
-  const totalMins = Math.max(1, Math.round(approachMins + effectiveWait + deliveryRetMins + buffer));
-
-  const trueRate = (parsed.pay / totalMins) * 60;
-  const offPeakFloor = baseHourly * 0.95;
-  const effectiveFloor = peak ? baseHourly : offPeakFloor;
-  const minPayNeeded = (effectiveFloor * totalMins) / 60;
-  const longAppNote = approachMiles > maxApproach ? ` · Long approach (${approachMiles} mi)` : '';
-  const pctDiff = ((trueRate - baseHourly) / baseHourly) * 100;
-
-  let label: string;
-  let tone: VerdictDisplay['tone'];
-  let spoken: string;
-  let flexNote = '';
-
-  if (peak && vendor.type === 'supermarket') {
-    label = 'NO-GO (PEAK)';
-    tone = 'skip';
-    spoken = `Skip! Peak time supermarket at ${vendor.name}.`;
-  } else if (trueRate >= baseHourly) {
-    label = 'TAKE IT';
-    tone = 'take';
-    spoken = `Take it. ${trueRate.toFixed(2)} an hour. ${approachMiles} to shop, ${offerMiles} job, ${totalMins} minutes total.`;
-  } else if (!peak && trueRate >= offPeakFloor) {
-    label = 'TAKE (OFF-PEAK)';
-    tone = 'borderline';
-    flexNote = ` · Within 5% off-peak flex (${pctDiff.toFixed(1)}% vs £${baseHourly.toFixed(2)})`;
-    spoken = `Close enough off-peak. Take it at ${trueRate.toFixed(2)} an hour, ${totalMins} minutes total.`;
-  } else {
-    label = 'SKIP';
-    tone = 'skip';
-    spoken = `Skip. Only ${trueRate.toFixed(2)} an hour for ${totalMins} minutes. Need ${minPayNeeded.toFixed(2)}.`;
-  }
-
-  const routeSourceTag = appRes.exact || jobExact ? 'Road' : 'Est';
-
-  const offer: OfferSnapshot = {
-    vendorName: vendor.name,
+  return computeOfferResult({
+    vendor,
     pay: parsed.pay,
-    approachMiles,
+    approachMiles: appRes.miles,
+    appSource: appRes.source,
+    appExact: appRes.exact,
     offerMiles,
+    jobExact,
     deadhead,
-    estMins: totalMins,
-    estHourly: trueRate,
-    isPeak: peak,
+    endZoneText,
     dropLabel: dropGeo ? dropGeo.label : parsed.dropQuery || '',
-  };
-
-  const waitNote = waitLearned ? `learned from ${waitSamples}` : 'est';
-  const offerMins = (offerMiles / speed) * 60;
-  const returnMins = (deadhead / speed) * 60;
-  const overlapTrimmed = approachMiles > 0.2 && effectiveWait < waitMins;
-  const fmtMins = (m: number) => `${m.toFixed(1).replace(/\.0$/, '')}m`;
-  const floorLabel = peak
-    ? `Peak target (strict)`
-    : `Off-peak target (5% flex £${offPeakFloor.toFixed(2)})`;
-  const floorHighlight: 'good' | 'warn' | 'bad' =
-    peak && vendor.type === 'supermarket'
-      ? 'bad'
-      : trueRate >= baseHourly
-        ? 'good'
-        : !peak && trueRate >= offPeakFloor
-          ? 'warn'
-          : 'bad';
-
-  // Warn on known slow shops (e.g. Burger King) or any shop whose collected waits stay >= 12m on arrival
-  const isKnownSlow = vendor.type === 'always_slow';
-  const isLearnedSlow = waitLearned && waitMins >= 12;
-  let warning: string | undefined;
-  if ((isKnownSlow || isLearnedSlow) && effectiveWait >= 12) {
-    warning = isKnownSlow
-      ? `Slow wait: ${vendor.name} usually 15m+ (~${Math.round(effectiveWait)}m left on arrival)`
-      : `Slow wait flagged from ${waitSamples} rides (~${Math.round(effectiveWait)}m left on arrival)`;
-    if (tone !== 'skip') {
-      spoken = `${spoken} Heads up, long wait of about ${Math.round(effectiveWait)} minutes.`;
-    }
-  }
-
-  return {
-    verdict: {
-      tone,
-      label,
-      rate: `£${trueRate.toFixed(2)}/hr`,
-      reason: `${vendor.name} (~${Math.round(effectiveWait)}m counter wait, ${waitNote})${longAppNote}${flexNote} · ${Math.round(approachMins)}m to shop · Min £${minPayNeeded.toFixed(2)}`,
-      payText: `£${parsed.pay.toFixed(2)} (${startSource})`,
-      milesText: `${routeSourceTag} · ${approachMiles} + ${offerMiles} + ${deadhead} mi`,
-      timeText: `${totalMins} mins`,
-      endZoneText,
-      canLog: true,
-      warning,
-      breakdown: [
-        { label: 'Offer pay', value: `£${parsed.pay.toFixed(2)}` },
-        { label: `To shop (${approachMiles} mi · ${appRes.source} @ ${speed} mph)`, value: fmtMins(approachMins) },
-        {
-          label: `Counter wait (${waitNote}${overlapTrimmed ? `, from ${waitMins}m` : ''})`,
-          value: fmtMins(effectiveWait),
-        },
-        { label: `Drop ride (${offerMiles} mi @ ${speed} mph)`, value: fmtMins(offerMins) },
-        { label: `Return hub (${deadhead} mi)`, value: fmtMins(returnMins) },
-        { label: 'Lock + drop buffer', value: fmtMins(buffer) },
-        { label: 'Total time (rounded)', value: `${totalMins}m`, highlight: 'total' },
-        {
-          label: `£${parsed.pay.toFixed(2)} ÷ ${totalMins}m × 60`,
-          value: `£${trueRate.toFixed(2)}/hr`,
-          highlight: floorHighlight,
-        },
-        {
-          label: floorLabel,
-          value: `£${baseHourly.toFixed(2)}/hr · min £${minPayNeeded.toFixed(2)}`,
-        },
-      ],
-    },
-    offer,
-    spoken,
-  };
+    peak,
+    startSource,
+    settings,
+    dataset,
+  });
 }
 
 export function getNearestHubKey(pos: LatLon): Exclude<HubKey, 'none'> {

@@ -28,36 +28,35 @@ export function DatasetPanel({
   const stats = useMemo(() => {
     if (!dataset.length) return null;
 
-    const byDay: Record<string, { p: number; m: number }> = {};
-    const byHour: Record<string, { p: number; m: number }> = {};
+    // UK Self Assessment tax year runs 6 Apr – 5 Apr
+    const now = new Date();
+    const y = now.getFullYear();
+    const mmdd = `${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const startYear = mmdd >= '04-06' ? y : y - 1;
+    const taxStart = `${startYear}-04-06`;
+    const taxEnd = `${startYear + 1}-04-05`;
+    const taxLabel = `${startYear}/${String(startYear + 1).slice(-2)}`;
+
     let sumPay = 0;
-    let sumMins = 0;
+    let sumMiles = 0;
+    let taxYearPay = 0;
+    let taxYearJobs = 0;
 
     for (const r of dataset) {
       sumPay += r.pay;
-      sumMins += r.actualTotalMins;
-      byDay[r.day] = byDay[r.day] || { p: 0, m: 0 };
-      byDay[r.day].p += r.pay;
-      byDay[r.day].m += r.actualTotalMins;
-      const hk = `${String(r.hour).padStart(2, '0')}:00`;
-      byHour[hk] = byHour[hk] || { p: 0, m: 0 };
-      byHour[hk].p += r.pay;
-      byHour[hk].m += r.actualTotalMins;
+      sumMiles += r.totalMi || 0;
+      if (r.date >= taxStart && r.date <= taxEnd) {
+        taxYearPay += r.pay;
+        taxYearJobs += 1;
+      }
     }
 
-    const bestDay = Object.entries(byDay)
-      .map(([k, v]) => [k, (v.p / Math.max(v.m, 1)) * 60] as const)
-      .sort((a, b) => b[1] - a[1])[0];
-
-    const bestHour = Object.entries(byHour)
-      .map(([k, v]) => [k, (v.p / Math.max(v.m, 1)) * 60] as const)
-      .sort((a, b) => b[1] - a[1])[0];
-
     return {
-      bestDay: `${bestDay[0]} (£${bestDay[1].toFixed(2)}/hr)`,
-      bestHour: `${bestHour[0]} (£${bestHour[1].toFixed(2)}/hr)`,
-      avgRate: `£${((sumPay / Math.max(sumMins, 1)) * 60).toFixed(2)}/hr`,
       totalPay: `£${sumPay.toFixed(2)}`,
+      totalMiles: `${sumMiles.toFixed(1)} mi`,
+      taxLabel,
+      taxYear: `£${taxYearPay.toFixed(2)} (${taxYearJobs})`,
+      avgJob: `£${(sumPay / dataset.length).toFixed(2)}`,
     };
   }, [dataset]);
 
@@ -102,7 +101,7 @@ export function DatasetPanel({
       >
         <div className="min-w-0 flex items-baseline gap-2">
           <h2 className="text-sm font-bold text-zinc-100 truncate">
-            Dataset
+            Tax &amp; Job Log
           </h2>
           <span className="text-xs text-zinc-400 tabular-nums whitespace-nowrap">
             {dataset.length} {dataset.length === 1 ? 'job' : 'jobs'}
@@ -152,7 +151,7 @@ export function DatasetPanel({
               className="min-h-[40px] px-2.5 rounded-xl bg-[#22c55e] text-[#041d0e] text-xs font-bold flex items-center gap-1 whitespace-nowrap cursor-pointer hover:bg-[#16a34a] transition-colors"
             >
               <Download className="w-3.5 h-3.5 shrink-0" />
-              <span>Export</span>
+              <span>Export CSV</span>
             </button>
 
             <input
@@ -170,30 +169,32 @@ export function DatasetPanel({
 
           <div className="rounded-xl bg-[#14161a] border border-[#2c3038] grid grid-cols-2 overflow-hidden">
             <div className="px-3 py-2.5 border-r border-b border-[#2c3038]/80 min-w-0">
-              <div className="text-[11px] text-zinc-400">Best day</div>
-              <div className="text-[13px] font-bold text-zinc-100 tabular-nums mt-0.5 truncate">
-                {stats ? stats.bestDay : '—'}
+              <div className="text-[11px] text-zinc-400">
+                Tax year {stats ? stats.taxLabel : ''}
+              </div>
+              <div className="text-[13px] font-bold text-[#22c55e] tabular-nums mt-0.5 truncate">
+                {stats ? stats.taxYear : '£0.00 (0)'}
               </div>
             </div>
 
             <div className="px-3 py-2.5 border-b border-[#2c3038]/80 min-w-0">
-              <div className="text-[11px] text-zinc-400">Best hour</div>
+              <div className="text-[11px] text-zinc-400">Total earned</div>
               <div className="text-[13px] font-bold text-zinc-100 tabular-nums mt-0.5 truncate">
-                {stats ? stats.bestHour : '—'}
+                {stats ? stats.totalPay : '£0.00'}
               </div>
             </div>
 
             <div className="px-3 py-2.5 border-r border-[#2c3038]/80 min-w-0">
-              <div className="text-[11px] text-zinc-400">Avg real £/hr</div>
+              <div className="text-[11px] text-zinc-400">Total miles</div>
               <div className="text-[13px] font-bold text-zinc-100 tabular-nums mt-0.5">
-                {stats ? stats.avgRate : '—'}
+                {stats ? stats.totalMiles : '0.0 mi'}
               </div>
             </div>
 
             <div className="px-3 py-2.5 min-w-0">
-              <div className="text-[11px] text-zinc-400">Total logged</div>
+              <div className="text-[11px] text-zinc-400">Avg per job</div>
               <div className="text-[13px] font-bold text-zinc-100 tabular-nums mt-0.5">
-                {stats ? stats.totalPay : '£0.00'}
+                {stats ? stats.avgJob : '—'}
               </div>
             </div>
           </div>
@@ -201,8 +202,8 @@ export function DatasetPanel({
           <div className="flex flex-col divide-y divide-[#2c3038]/70 max-h-60 overflow-y-auto pr-0.5">
             {dataset.length === 0 ? (
               <p className="text-xs text-zinc-400 leading-relaxed pt-1">
-                Accepted and delivered jobs save here permanently with date, day,
-                month, and real £/hr.
+                Logged jobs stay on this phone for your earnings and UK Self Assessment
+                tax records (date, shop, pay, and miles). Export CSV anytime as backup.
               </p>
             ) : (
               dataset.slice(0, 30).map((r) => (
@@ -212,7 +213,7 @@ export function DatasetPanel({
                 >
                   <span className="text-zinc-300 min-w-0 truncate">
                     <strong className="text-zinc-100 font-semibold">
-                      {r.day} {r.date.slice(5)} {String(r.hour).padStart(2, '0')}:00
+                      {r.date.slice(5)} {String(r.hour).padStart(2, '0')}:00
                     </strong>{' '}
                     · {r.vendor}
                     {r.customerArea ? ` → ${r.customerArea}` : ''}
@@ -220,8 +221,8 @@ export function DatasetPanel({
 
                   <div className="flex items-center gap-1 shrink-0">
                     <span className="font-mono text-zinc-300 tabular-nums">
-                      £{r.pay.toFixed(2)} ({r.actualTotalMins}m ·{' '}
-                      <strong className="text-[#22c55e]">£{r.actualHourly}/hr</strong>)
+                      {(r.totalMi || 0).toFixed(1)} mi ·{' '}
+                      <strong className="text-[#22c55e]">£{r.pay.toFixed(2)}</strong>
                     </span>
                     <button
                       type="button"

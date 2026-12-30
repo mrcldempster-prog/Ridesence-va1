@@ -79,6 +79,9 @@ export function loadSettings(): RideSettings {
     defaultDeadhead: readNum('defaultDeadhead'),
     avgSpeed: readNum('avgSpeed'),
     bufferMins: readNum('bufferMins'),
+    roadFactor: readNum('roadFactor'),
+    maxOfferMiles: readNum('maxOfferMiles'),
+    minStackPay: readNum('minStackPay'),
   };
 }
 

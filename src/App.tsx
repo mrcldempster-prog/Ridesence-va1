@@ -8,12 +8,13 @@ import {
   Sun,
   Zap,
 } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DatasetPanel } from './components/DatasetPanel';
 import { OfflineBanner, PWAUpdateBanner } from './components/PWAInstallButton';
+import { QUICK_SHOP_OPTIONS, QuickCheckPad, type QuickShopOption } from './components/QuickCheckPad';
 import { SettingsPanel } from './components/SettingsPanel';
 import { VerdictCard } from './components/VerdictCard';
-import { HUBS } from './data/lowestoft';
+import { HUBS, ROUGH_PICKUP_AREAS, type RoughAreaKey } from './data/lowestoft';
 import type {
   DatasetEntry,
   HubKey,
@@ -27,6 +28,7 @@ import type {
 } from './types';
 import {
   evaluateOffer,
+  evaluateQuickOffer,
   formatLocalDate,
   getNearestHubKey,
   isPeakTime,
@@ -34,7 +36,7 @@ import {
   parseOfferTranscript,
   speakText,
 } from './utils/parser';
-import { runApiDiagnostics } from './utils/routing';
+import { getCyclingMiles, runApiDiagnostics, straightMiles } from './utils/routing';
 import {
   loadDataset,
   loadGpsWanted,
@@ -104,8 +106,20 @@ export default function App() {
   const [peakOverride, setPeakOverride] = useState<PeakOverride>('auto');
   const [returnMode, setReturnMode] = useState<ReturnMode>('auto');
   const [nowTs, setNowTs] = useState<number>(() => Date.now());
-  const [lastOffer, setLastOffer] = useState<OfferSnapshot | null>(null);
-  const [lastOfferLogged, setLastOfferLogged] = useState<boolean>(false);
+  const [quickPay, setQuickPay] = useState<number>(5.0);
+  const [quickMiles, setQuickMiles] = useState<number>(1.5);
+  const [quickIsStack, setQuickIsStack] = useState<boolean>(false);
+  const [quickShop, setQuickShop] = useState<QuickShopOption>(() => QUICK_SHOP_OPTIONS[0]);
+  const [quickRoughArea, setQuickRoughArea] = useState<RoughAreaKey>('town');
+  const [quickApproach, setQuickApproach] = useState<{ miles: number; exact: boolean; source: string }>({
+    miles: 0,
+    exact: false,
+    source: 'Est',
+  });
+  const [inputMode, setInputMode] = useState<'quick' | 'voice'>('quick');
+  const [voiceOffer, setVoiceOffer] = useState<OfferSnapshot | null>(null);
+  const [voiceSpoken, setVoiceSpoken] = useState<string>('');
+  const [loggedKey, setLoggedKey] = useState<string | null>(null);
   const [transcript, setTranscript] = useState<string>('');
   const [listening, setListening] = useState<boolean>(false);
   const [manualText, setManualText] = useState<string>(
@@ -117,13 +131,13 @@ export default function App() {
   const [wakeLockOn, setWakeLockOn] = useState<boolean>(false);
   const [confirmReset, setConfirmReset] = useState<boolean>(false);
 
-  const [verdict, setVerdict] = useState<VerdictDisplay>(() => {
+  const [voiceVerdict, setVoiceVerdict] = useState<VerdictDisplay>(() => {
     const initial = loadSettings();
     return {
       tone: 'idle',
       label: 'READY',
       rate: `£${(isPeakTime('auto') ? initial.peakHourly : initial.offPeakHourly).toFixed(2)}+`,
-      reason: 'Speak pay, shop, and street for an instant true £/hr check.',
+      reason: 'Tap Pay, Shop, and Miles below for an instant verdict.',
       payText: '—',
       milesText: '—',
       timeText: '—',
@@ -159,6 +173,81 @@ export default function App() {
   const currentNow = new Date(nowTs);
   const peakLocked = isScheduledPeakWindow(currentNow);
   const isPeak = isPeakTime(peakOverride, currentNow);
+
+  const activeFromPos = hubOverridden
+    ? selectedHub !== 'none'
+      ? HUBS[selectedHub]
+      : null
+    : userGPS || (selectedHub !== 'none' ? HUBS[selectedHub] : null);
+
+  const activeStartSource =
+    !hubOverridden && userGPS
+      ? 'Live GPS'
+      : selectedHub !== 'none'
+        ? HUBS[selectedHub].name
+        : '0 mi Off';
+
+  const activeRoughArea =
+    ROUGH_PICKUP_AREAS.find((a) => a.key === quickRoughArea) ?? ROUGH_PICKUP_AREAS[0];
+
+  const effectiveQuickVendor = useMemo(() => {
+    if (!quickShop.usesRoughArea) return quickShop.vendor;
+    return {
+      ...quickShop.vendor,
+      lat: activeRoughArea.lat,
+      lon: activeRoughArea.lon,
+    };
+  }, [quickShop, activeRoughArea]);
+
+  // Fetch approach distance once per shop / rough area / position change (0ms estimate first, road miles when ready)
+  useEffect(() => {
+    if (!activeFromPos || effectiveQuickVendor.lat === null || effectiveQuickVendor.lon === null) {
+      setQuickApproach({
+        miles: 0,
+        exact: false,
+        source: quickShop.usesRoughArea && activeRoughArea.key === 'near' ? 'Near' : 'Off',
+      });
+      return;
+    }
+
+    const straight = straightMiles(
+      activeFromPos.lat,
+      activeFromPos.lon,
+      effectiveQuickVendor.lat,
+      effectiveQuickVendor.lon
+    );
+    if (straight < 0.12) {
+      setQuickApproach({ miles: 0, exact: true, source: 'Near' });
+      return;
+    }
+
+    setQuickApproach({
+      miles: +(straight * 1.35).toFixed(2),
+      exact: false,
+      source: 'Est',
+    });
+
+    let cancelled = false;
+    getCyclingMiles(activeFromPos, {
+      lat: effectiveQuickVendor.lat,
+      lon: effectiveQuickVendor.lon,
+    }).then((res) => {
+      if (!cancelled) {
+        setQuickApproach({ miles: res.miles, exact: res.exact, source: res.source });
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    effectiveQuickVendor.lat,
+    effectiveQuickVendor.lon,
+    quickShop.usesRoughArea,
+    activeRoughArea.key,
+    activeFromPos?.lat,
+    activeFromPos?.lon,
+  ]);
 
   useEffect(() => {
     const id = window.setInterval(() => setNowTs(Date.now()), 15000);
@@ -356,13 +445,14 @@ export default function App() {
 
   const handleVoiceInput = useCallback(
     async (rawText: string) => {
+      setInputMode('voice');
       setTranscript(`Heard: "${rawText}"`);
-      setLastOfferLogged(false);
+      setLoggedKey(null);
       const parsed = parseOfferTranscript(rawText);
       const currentSettings = settingsRef.current;
 
       if (!parsed.pay || (!parsed.spokenMiles && !parsed.dropQuery)) {
-        setVerdict({
+        setVoiceVerdict({
           tone: 'idle',
           label: 'RETRY',
           rate: `£${(isPeakTime(peakOverrideRef.current) ? currentSettings.peakHourly : currentSettings.offPeakHourly).toFixed(2)}+`,
@@ -373,12 +463,13 @@ export default function App() {
           endZoneText: '—',
           canLog: false,
         });
-        setLastOffer(null);
+        setVoiceOffer(null);
+        setVoiceSpoken('Need pay and either street or miles.');
         speakText('Need pay and either street or miles.');
         return;
       }
 
-      setVerdict((prev) => ({
+      setVoiceVerdict((prev) => ({
         ...prev,
         tone: 'routing',
         label: 'CHECKING...',
@@ -408,8 +499,9 @@ export default function App() {
         dataset: datasetRef.current,
       });
 
-      setVerdict(result.verdict);
-      setLastOffer(result.offer);
+      setVoiceVerdict(result.verdict);
+      setVoiceOffer(result.offer);
+      setVoiceSpoken(result.spoken);
       speakText(result.spoken);
     },
     [getOneShotGPS]
@@ -430,6 +522,8 @@ export default function App() {
       setListening(false);
       if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
         setTranscript('Microphone blocked. Allow mic permission in Chrome or type it in Settings.');
+      } else if (e.error === 'no-speech') {
+        setTranscript('No speech heard — wait 1s after tapping for earbuds to connect.');
       } else {
         setTranscript(`Mic error: ${e.error}`);
       }
@@ -478,13 +572,55 @@ export default function App() {
     void handleVoiceInput(manualText);
   };
 
+  const quickResult = useMemo(
+    () =>
+      evaluateQuickOffer({
+        pay: quickPay,
+        vendor: effectiveQuickVendor,
+        offerMiles: quickMiles,
+        approachMiles: quickApproach.miles,
+        appSource:
+          quickShop.usesRoughArea && activeRoughArea.key !== 'near'
+            ? `${activeRoughArea.label} · ${quickApproach.source}`
+            : quickApproach.source,
+        appExact: quickApproach.exact,
+        peak: isPeak,
+        startSource: activeStartSource,
+        returnMode,
+        settings,
+        dataset,
+        isStack: quickIsStack,
+      }),
+    [
+      quickPay,
+      effectiveQuickVendor,
+      quickShop.usesRoughArea,
+      activeRoughArea,
+      quickMiles,
+      quickApproach,
+      isPeak,
+      activeStartSource,
+      returnMode,
+      settings,
+      dataset,
+      quickIsStack,
+    ]
+  );
+
+  const activeOffer = inputMode === 'quick' ? quickResult.offer : voiceOffer;
+  const activeSpoken = inputMode === 'quick' ? quickResult.spoken : voiceSpoken;
+  const activeOfferKey = activeOffer
+    ? `${inputMode}|${activeOffer.pay.toFixed(2)}|${activeOffer.vendorName}|${quickShop.usesRoughArea ? quickRoughArea : 'pin'}|${activeOffer.offerMiles}|${activeOffer.isPeak}|${quickIsStack ? 'stack' : 'single'}`
+    : null;
+  const isCurrentOfferLogged = activeOfferKey !== null && loggedKey === activeOfferKey;
+
   const handleLogOffer = () => {
-    if (!lastOffer || lastOfferLogged) return;
+    if (!activeOffer || isCurrentOfferLogged || !activeOfferKey) return;
     const now = new Date();
     const nowMs = now.getTime();
     const startTs = shiftStats.start || nowMs;
     const updatedShift: ShiftStats = {
-      earned: +(shiftStats.earned + lastOffer.pay).toFixed(2),
+      earned: +(shiftStats.earned + activeOffer.pay).toFixed(2),
       jobs: shiftStats.jobs + 1,
       start: startTs,
     };
@@ -499,27 +635,27 @@ export default function App() {
       month: now.toLocaleString('en-GB', { month: 'short' }),
       day: now.toLocaleString('en-GB', { weekday: 'short' }),
       hour: now.getHours(),
-      peak: lastOffer.isPeak ? 'Peak' : 'Off-Peak',
-      vendor: lastOffer.vendorName,
-      pay: +lastOffer.pay.toFixed(2),
-      approachMi: lastOffer.approachMiles,
-      offerMi: lastOffer.offerMiles,
-      returnMi: lastOffer.deadhead,
-      totalMi: +(lastOffer.approachMiles + lastOffer.offerMiles + lastOffer.deadhead).toFixed(2),
-      estMins: lastOffer.estMins,
+      peak: activeOffer.isPeak ? 'Peak' : 'Off-Peak',
+      vendor: activeOffer.vendorName,
+      pay: +activeOffer.pay.toFixed(2),
+      approachMi: activeOffer.approachMiles,
+      offerMi: activeOffer.offerMiles,
+      returnMi: activeOffer.deadhead,
+      totalMi: +(activeOffer.approachMiles + activeOffer.offerMiles + activeOffer.deadhead).toFixed(2),
+      estMins: activeOffer.estMins,
       actualShopMins: null,
-      actualTotalMins: lastOffer.estMins,
-      estHourly: +lastOffer.estHourly.toFixed(2),
-      actualHourly: +lastOffer.estHourly.toFixed(2),
-      customerArea: (lastOffer.dropLabel || '').trim(),
+      actualTotalMins: activeOffer.estMins,
+      estHourly: +activeOffer.estHourly.toFixed(2),
+      actualHourly: +activeOffer.estHourly.toFixed(2),
+      customerArea: (activeOffer.dropLabel || '').trim(),
     };
 
     const nextDataset = [entry, ...dataset];
     setDataset(nextDataset);
     saveDataset(nextDataset);
-    setLastOfferLogged(true);
+    setLoggedKey(activeOfferKey);
     setNowTs(nowMs);
-    speakText(`Logged ${lastOffer.pay.toFixed(2)}.`);
+    speakText(`Logged ${activeOffer.pay.toFixed(2)}.`);
   };
 
   const handleResetShift = () => {
@@ -602,30 +738,7 @@ export default function App() {
   const shiftRate = shiftHrs > 0 && shiftStats.earned > 0 ? shiftStats.earned / shiftHrs : 0;
 
   const nearestHubName = selectedHub === 'none' ? '0 mi Off' : HUBS[selectedHub].name;
-  const liveStartText = hubOverridden
-    ? `Override: ${nearestHubName}`
-    : gpsStatus === 'on'
-      ? `Live GPS (${nearestHubName})`
-      : gpsStatus === 'locating'
-        ? `Locating… (${nearestHubName})`
-        : nearestHubName;
-
-  const activeBase = isPeak ? settings.peakHourly : settings.offPeakHourly;
-  const activeFlexFloor = settings.offPeakHourly * 0.95;
-
-  const displayVerdict: VerdictDisplay =
-    verdict.tone === 'idle' && verdict.payText === '—'
-      ? {
-          ...verdict,
-          rate: `£${activeBase.toFixed(2)}+`,
-          reason: isPeak
-            ? peakLocked
-              ? `Peak locked (12:00–14:00 & 17:00–19:30) · strict £${settings.peakHourly.toFixed(2)}/hr floor.`
-              : `Peak active (manual) · strict £${settings.peakHourly.toFixed(2)}/hr floor.`
-            : `Off-peak auto: £${settings.offPeakHourly.toFixed(2)}/hr floor (5% flex down to £${activeFlexFloor.toFixed(2)}).`,
-          payText: liveStartText,
-        }
-      : verdict;
+  const displayVerdict: VerdictDisplay = inputMode === 'quick' ? quickResult.verdict : voiceVerdict;
 
   const gpsLabel =
     gpsStatus === 'on'
@@ -642,21 +755,21 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#111214] text-zinc-100">
-      <div className="mx-auto w-full max-w-md lg:max-w-5xl px-3 sm:px-4 py-3 pb-10 flex flex-col gap-3">
-        <header className="flex items-center justify-between gap-2 py-1 min-w-0">
+      <div className="mx-auto w-full max-w-md lg:max-w-5xl px-2.5 sm:px-4 py-2 pb-6 flex flex-col gap-2">
+        <header className="flex items-center justify-between gap-1.5 min-w-0">
           <div className="flex items-center gap-1 font-extrabold text-[15px] sm:text-lg tracking-tight whitespace-nowrap shrink-0">
             <Zap className="w-4 h-4 text-[#22c55e] shrink-0" />
             <span>RideSense</span>
             <span className="font-mono text-[11px] sm:text-xs font-bold text-[#22c55e] tracking-normal ml-0.5">
-              v3.1
+              v3.9
             </span>
           </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
               onClick={handleToggleGps}
-              className={`min-h-[40px] px-2.5 sm:px-3 py-1.5 rounded-xl border text-[11px] sm:text-xs font-bold flex items-center gap-1 sm:gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
+              className={`min-h-[34px] px-2.5 py-1 rounded-lg border text-[11px] font-bold flex items-center gap-1 whitespace-nowrap cursor-pointer transition-colors ${
                 gpsStatus === 'on'
                   ? 'border-[#38bdf8] bg-[#38bdf8]/15 text-sky-200'
                   : gpsStatus === 'denied'
@@ -671,7 +784,7 @@ export default function App() {
             <button
               type="button"
               onClick={handleCyclePeak}
-              className={`min-h-[40px] px-2.5 sm:px-3 py-1.5 rounded-xl border text-[11px] sm:text-xs font-bold flex items-center gap-1 whitespace-nowrap cursor-pointer transition-colors ${
+              className={`min-h-[34px] px-2.5 py-1 rounded-lg border text-[11px] font-bold flex items-center gap-1 whitespace-nowrap cursor-pointer transition-colors ${
                 isPeak
                   ? 'border-[#f59e0b] bg-[#f59e0b]/15 text-amber-200'
                   : 'border-[#2c3038] bg-[#1a1c20] text-zinc-300'
@@ -686,8 +799,8 @@ export default function App() {
         <PWAUpdateBanner />
         <OfflineBanner />
 
-        <div className="rounded-xl bg-[#1a1c20] border border-[#2c3038] px-3 py-2 flex items-center justify-between gap-2">
-          <div className="text-[12.5px] sm:text-[13px] font-bold text-zinc-200 tabular-nums truncate">
+        <div className="rounded-lg bg-[#1a1c20] border border-[#2c3038] px-2.5 py-1.5 flex items-center justify-between gap-2">
+          <div className="text-[11.5px] font-bold text-zinc-200 tabular-nums truncate">
             <strong className="text-[#22c55e]">£{shiftStats.earned.toFixed(2)}</strong>
             {' · '}
             {shiftStats.jobs} {shiftStats.jobs === 1 ? 'job' : 'jobs'}
@@ -699,7 +812,7 @@ export default function App() {
           <button
             type="button"
             onClick={handleResetShift}
-            className={`min-h-[38px] px-2.5 py-1.5 rounded-lg border text-xs font-bold flex items-center gap-1 whitespace-nowrap cursor-pointer transition-colors shrink-0 ${
+            className={`min-h-[28px] px-2 py-1 rounded-md border text-[11px] font-bold flex items-center gap-1 whitespace-nowrap cursor-pointer transition-colors shrink-0 ${
               confirmReset
                 ? 'bg-[#ef4444] border-[#ef4444] text-white'
                 : 'bg-[#24272e] border-[#2c3038] text-zinc-200 hover:bg-[#2c3038]'
@@ -710,89 +823,103 @@ export default function App() {
           </button>
         </div>
 
-        <main className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-start">
-          <div className="lg:col-span-7 flex flex-col gap-3">
+        <main className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 items-start">
+          <div className="lg:col-span-7 flex flex-col gap-2">
+            <QuickCheckPad
+              pay={quickPay}
+              miles={quickMiles}
+              roadFactor={settings.roadFactor}
+              isStack={quickIsStack}
+              selectedShopName={quickShop.vendorName}
+              roughAreaKey={quickRoughArea}
+              onPayChange={(next) => {
+                setQuickPay(next);
+                setInputMode('quick');
+              }}
+              onMilesChange={(next) => {
+                setQuickMiles(next);
+                setInputMode('quick');
+              }}
+              onToggleStack={() => {
+                setQuickIsStack((prev) => !prev);
+                setInputMode('quick');
+              }}
+              onShopChange={(opt) => {
+                setQuickShop(opt);
+                if (opt.usesRoughArea && opt.defaultAreaKey) {
+                  setQuickRoughArea(opt.defaultAreaKey);
+                }
+                setInputMode('quick');
+              }}
+              onRoughAreaChange={(areaKey) => {
+                setQuickRoughArea(areaKey);
+                setInputMode('quick');
+              }}
+            />
+
             <div ref={verdictRef} className="scroll-mt-3">
               <VerdictCard
                 verdict={displayVerdict}
-                offerPay={lastOffer ? lastOffer.pay : null}
-                logged={lastOfferLogged}
+                offerPay={activeOffer ? activeOffer.pay : null}
+                logged={isCurrentOfferLogged}
                 onLog={handleLogOffer}
+                onSpeak={activeSpoken ? () => speakText(activeSpoken) : undefined}
               />
             </div>
 
-            <div className="flex flex-col gap-2">
-              <div
-                className={`text-center text-xs font-semibold rounded-xl px-3 py-1.5 transition-colors ${
-                  listening
-                    ? 'bg-[#241214] border border-[#ef4444] text-red-200'
-                    : 'text-zinc-400'
-                }`}
-              >
-                {listening
-                  ? 'Listening: pay · shop · "to street"'
-                  : 'Speak: Pay (£) · Shop · "to street" (or miles)'}
-              </div>
-
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={startMic}
-                className={`w-full min-h-[96px] rounded-2xl px-4 py-4 font-extrabold text-lg flex flex-col items-center justify-center gap-1 cursor-pointer active:scale-[0.99] transition-all ${
+                className={`flex-1 min-h-[36px] px-2.5 rounded-lg border text-[11px] font-bold flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer transition-colors ${
                   listening
-                    ? 'bg-[#ef4444] text-white'
-                    : 'bg-[#22c55e] text-[#041d0e]'
+                    ? 'border-[#ef4444] bg-[#ef4444] text-white'
+                    : 'border-[#2c3038] bg-[#1a1c20] text-zinc-300 hover:text-zinc-100'
                 }`}
               >
-                <span className="flex items-center gap-2">
-                  {listening ? (
-                    <MicOff className="w-5 h-5 shrink-0" />
-                  ) : (
-                    <Mic className="w-5 h-5 shrink-0" />
-                  )}
-                  <span>{listening ? 'Listening...' : 'Tap & speak offer'}</span>
-                </span>
-                <span className="text-xs font-semibold opacity-85">
-                  e.g. &ldquo;5.30 McDonald&rsquo;s Kirkley to Cambridge Road&rdquo;
-                </span>
+                {listening ? (
+                  <MicOff className="w-3.5 h-3.5 shrink-0" />
+                ) : (
+                  <Mic className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span>{listening ? 'Listening...' : 'Voice'}</span>
               </button>
-            </div>
 
-            <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={handleToggleWakeLock}
-                className={`flex-1 min-h-[44px] px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
+                className={`flex-1 min-h-[36px] px-2.5 rounded-lg border text-[11px] font-bold flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer transition-colors ${
                   wakeLockOn
                     ? 'border-[#f59e0b] bg-[#f59e0b]/15 text-amber-200'
                     : 'border-[#2c3038] bg-[#1a1c20] text-zinc-300'
                 }`}
               >
                 <Sun className="w-3.5 h-3.5 shrink-0" />
-                <span>{wakeLockOn ? 'Screen awake' : 'Keep awake'}</span>
+                <span>{wakeLockOn ? 'Awake' : 'Keep awake'}</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setShowAdvancedSettings((prev) => !prev)}
-                className={`lg:hidden flex-1 min-h-[44px] px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
+                className={`lg:hidden flex-1 min-h-[36px] px-2.5 rounded-lg border text-[11px] font-bold flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer transition-colors ${
                   showAdvancedSettings
                     ? 'border-[#38bdf8] bg-[#38bdf8]/15 text-zinc-50'
                     : 'border-[#2c3038] bg-[#1a1c20] text-zinc-300'
                 }`}
               >
                 <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
-                <span>{showAdvancedSettings ? 'Hide settings' : 'Settings'}</span>
+                <span>{showAdvancedSettings ? 'Hide' : 'Settings'}</span>
               </button>
             </div>
 
             {transcript && (
-              <p className="text-xs text-zinc-400 text-center min-h-[18px]">
+              <p className="text-[11px] text-zinc-400 text-center">
                 {transcript}
               </p>
             )}
           </div>
 
-          <div className="lg:col-span-5 flex flex-col gap-3">
+          <div className="lg:col-span-5 flex flex-col gap-2">
             <SettingsPanel
               selectedHub={selectedHub}
               onSelectHub={handleSelectHub}
