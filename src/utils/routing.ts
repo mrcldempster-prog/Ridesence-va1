@@ -30,7 +30,7 @@ export async function fetchWithTimeout(
   }
 }
 
-const ROUTE_CACHE_KEY = 'rs_route_cache_v2';
+const ROUTE_CACHE_KEY = 'rs_route_cache_v3';
 const ROUTE_CACHE_LIMIT = 250;
 
 function routeCacheKey(from: LatLon, to: LatLon): string {

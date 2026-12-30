@@ -67,24 +67,23 @@ export const LOCAL_STREETS: Record<string, StreetPoint> = {
 };
 
 export const VENDORS: Vendor[] = [
-  { keys: ['burger king'], name: 'Burger King North Quay', lat: 52.4771, lon: 1.7333, offWait: 22, peakWait: 25, type: 'always_slow', mapDest: 'Burger King, North Quay Retail Park, Lowestoft NR32 2ED' },
-  { keys: ['asda'], name: 'ASDA Horn Hill', lat: 52.4716, lon: 1.7413, offWait: 15, peakWait: 40, type: 'supermarket', mapDest: 'Asda, Horn Hill, Lowestoft NR33 0PX' },
-  { keys: ['morrisons tower'], name: 'Morrisons Tower Rd', lat: 52.4429, lon: 1.7216, offWait: 15, peakWait: 40, type: 'supermarket', mapDest: 'Morrisons, Tower Road, Lowestoft NR33 7NG' },
-  { keys: ['morrisons'], name: 'Morrisons North Quay', lat: 52.4778, lon: 1.7325, offWait: 15, peakWait: 40, type: 'supermarket', mapDest: 'Morrisons, North Quay Retail Park, Lowestoft NR32 2ED' },
-  { keys: ['sainsbury', 'sainsburys'], name: "Sainsbury's Tower Rd", lat: 52.4429, lon: 1.7216, offWait: 15, peakWait: 40, type: 'supermarket', mapDest: "Sainsbury's, Tower Road, Lowestoft NR33 7NG" },
-  { keys: ['tesco'], name: 'Tesco Leisure Way', lat: 52.5016, lon: 1.7353, offWait: 15, peakWait: 40, type: 'supermarket', mapDest: 'Tesco, Leisure Way, Lowestoft NR32 4TZ' },
-  { keys: ['mcdonalds leisure', 'leisure way'], name: "McDonald's Leisure Way", lat: 52.5016, lon: 1.7353, offWait: 5, peakWait: 15, type: 'fastfood', mapDest: "McDonald's, Leisure Way, Lowestoft NR32 4TZ" },
-  { keys: ['mcdonalds arbor', 'arbor lane', 'pakefield mcdonald'], name: "McDonald's Arbor Lane", lat: 52.4481, lon: 1.7326, offWait: 5, peakWait: 15, type: 'fastfood', mapDest: "McDonald's, Arbor Lane, Lowestoft NR33 7BG" },
-  { keys: ['mcdonalds town', 'mcdonalds london', 'london road mcdonald', 'london road north mcdonald'], name: "McDonald's London Rd", lat: 52.474, lon: 1.752, offWait: 5, peakWait: 15, type: 'fastfood', mapDest: "McDonald's, 37 London Road North, Lowestoft NR32 1BH" },
-  { keys: ['mcdonalds kirkley', 'kirkley rise'], name: "McDonald's Kirkley", lat: 52.4665, lon: 1.7385, offWait: 5, peakWait: 15, type: 'fastfood', mapDest: "McDonald's, Kirkley Rise, Lowestoft NR33 0FD" },
-  { keys: ['mcdonalds', 'mcdonald', 'maccies', 'maccy'], name: "McDonald's Kirkley", lat: 52.4665, lon: 1.7385, offWait: 5, peakWait: 15, type: 'fastfood', mapDest: "McDonald's, Kirkley Rise, Lowestoft NR33 0FD" },
-  { keys: ['tower road', 'gateway'], name: 'Tower Road / Gateway', lat: 52.4459, lon: 1.7236, offWait: 5, peakWait: 15, type: 'fastfood', mapDest: 'Gateway Retail Park, Tower Road, Lowestoft NR33 7ND' },
-  { keys: ['kfc'], name: 'KFC Marine Parade', lat: 52.4689, lon: 1.7463, offWait: 5, peakWait: 15, type: 'fastfood', mapDest: 'KFC, Marine Parade, Lowestoft NR33 0QN' },
-  { keys: ['taco bell', 'taco belle'], name: 'Taco Bell London Rd', lat: 52.474, lon: 1.752, offWait: 5, peakWait: 15, type: 'fastfood', mapDest: 'Taco Bell, 35 London Road North, Lowestoft NR32 1BH' },
-  { keys: ['greggs', 'gregs'], name: 'Greggs London Rd', lat: 52.474, lon: 1.752, offWait: 4, peakWait: 7, type: 'quick', mapDest: 'Greggs, London Road North, Lowestoft NR32 1BH' },
-  { keys: ['subway'], name: 'Subway North Quay', lat: 52.4771, lon: 1.7333, offWait: 4, peakWait: 7, type: 'quick', mapDest: 'Subway, North Quay Retail Park, Lowestoft NR32 2ED' },
-  { keys: ['dominos', 'domino'], name: "Domino's Lowestoft", lat: 52.474, lon: 1.75, offWait: 6, peakWait: 12, type: 'fastfood', mapDest: "Domino's Pizza, Lowestoft" },
-  { keys: ['co-op', 'co op', 'coop'], name: 'Co-op Lowestoft', lat: 52.474, lon: 1.7515, offWait: 4, peakWait: 6, type: 'quick', mapDest: 'Co-op Food, Lowestoft' },
+  { keys: ['burger king'], name: 'Burger King North Quay', lat: 52.4771, lon: 1.7333, offWait: 22, peakWait: 25, type: 'always_slow' },
+  { keys: ['asda'], name: 'ASDA Horn Hill', lat: 52.4716, lon: 1.7413, offWait: 15, peakWait: 40, type: 'supermarket' },
+  { keys: ['morrisons tower'], name: 'Morrisons Tower Rd', lat: 52.4429, lon: 1.7216, offWait: 15, peakWait: 40, type: 'supermarket' },
+  { keys: ['morrisons'], name: 'Morrisons North Quay', lat: 52.4778, lon: 1.7325, offWait: 15, peakWait: 40, type: 'supermarket' },
+  { keys: ['sainsbury', 'sainsburys'], name: "Sainsbury's Tower Rd", lat: 52.4429, lon: 1.7216, offWait: 15, peakWait: 40, type: 'supermarket' },
+  { keys: ['tesco'], name: 'Tesco Leisure Way', lat: 52.5016, lon: 1.7353, offWait: 15, peakWait: 40, type: 'supermarket' },
+  { keys: ['mcdonalds leisure', 'leisure way'], name: "McDonald's Leisure Way", lat: 52.5016, lon: 1.7353, offWait: 5, peakWait: 15, type: 'fastfood' },
+  { keys: ['mcdonalds arbor', 'arbor lane', 'pakefield mcdonald'], name: "McDonald's Arbor Lane", lat: 52.4481, lon: 1.7326, offWait: 5, peakWait: 15, type: 'fastfood' },
+  { keys: ['mcdonalds kirkley', 'kirkley rise', 'mcdonalds town', 'mcdonalds london'], name: "McDonald's Kirkley Rise", lat: 52.4704, lon: 1.7428, offWait: 5, peakWait: 15, type: 'fastfood' },
+  { keys: ['mcdonalds', 'mcdonald', 'maccies', 'maccy'], name: "McDonald's Kirkley Rise", lat: 52.4704, lon: 1.7428, offWait: 5, peakWait: 15, type: 'fastfood' },
+  { keys: ['tower road', 'gateway'], name: 'Tower Road / Gateway', lat: 52.4459, lon: 1.7236, offWait: 5, peakWait: 15, type: 'fastfood' },
+  { keys: ['kfc'], name: 'KFC Marine Parade', lat: 52.4689, lon: 1.7463, offWait: 5, peakWait: 15, type: 'fastfood' },
+  { keys: ['taco bell', 'taco belle'], name: 'Taco Bell London Rd', lat: 52.474, lon: 1.752, offWait: 5, peakWait: 15, type: 'fastfood' },
+  { keys: ['greggs', 'gregs'], name: 'Greggs London Rd', lat: 52.474, lon: 1.752, offWait: 4, peakWait: 7, type: 'quick' },
+  { keys: ['subway'], name: 'Subway North Quay', lat: 52.4771, lon: 1.7333, offWait: 4, peakWait: 7, type: 'quick' },
+  { keys: ['dominos', 'domino'], name: "Domino's Lowestoft", lat: 52.474, lon: 1.75, offWait: 6, peakWait: 12, type: 'fastfood' },
+  { keys: ['co-op', 'co op', 'coop'], name: 'Co-op Lowestoft', lat: 52.474, lon: 1.7515, offWait: 4, peakWait: 6, type: 'quick' },
 ];
 
 export const DEFAULT_VENDOR: Vendor = {
@@ -95,7 +94,6 @@ export const DEFAULT_VENDOR: Vendor = {
   offWait: 5,
   peakWait: 12,
   type: 'normal',
-  mapDest: 'Lowestoft, UK',
 };
 
 export const DEFAULT_SETTINGS: RideSettings = {
@@ -107,6 +105,3 @@ export const DEFAULT_SETTINGS: RideSettings = {
   avgSpeed: 12.0,
   bufferMins: 4,
 };
-
-export const bikeMapUrl = (dest: string): string =>
-  `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(dest)}&travelmode=bicycling`;

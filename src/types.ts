@@ -23,12 +23,10 @@ export interface Vendor {
   offWait: number;
   peakWait: number;
   type: VendorType;
-  mapDest: string;
 }
 
 export type ReturnMode = 'auto' | 'forceOut' | 'forceIn';
 export type PeakOverride = 'auto' | 'peak' | 'off';
-export type SpeechTarget = 'offer' | 'customer';
 export type VerdictTone = 'idle' | 'routing' | 'take' | 'borderline' | 'skip';
 
 export interface RideSettings {
@@ -50,7 +48,6 @@ export interface ShiftStats {
 export interface OfferSnapshot {
   vendorName: string;
   pay: number;
-  mapDest: string;
   approachMiles: number;
   offerMiles: number;
   deadhead: number;
@@ -58,12 +55,6 @@ export interface OfferSnapshot {
   estHourly: number;
   isPeak: boolean;
   dropLabel: string;
-}
-
-export interface ActiveJob extends OfferSnapshot {
-  startedAt: number;
-  pickedUpAt: number | null;
-  custAddr: string;
 }
 
 export interface DatasetEntry {
@@ -104,8 +95,7 @@ export interface VerdictDisplay {
   milesText: string;
   timeText: string;
   endZoneText: string;
-  showAccept: boolean;
-  acceptUrl: string;
+  canLog: boolean;
   breakdown?: VerdictBreakdownRow[];
   warning?: string;
 }

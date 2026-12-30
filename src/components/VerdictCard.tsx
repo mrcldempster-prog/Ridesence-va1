@@ -1,10 +1,12 @@
-import { AlertTriangle, CheckCircle2, ChevronDown, ChevronUp, Navigation, XCircle } from 'lucide-react';
+import { AlertTriangle, Check, CheckCircle2, ChevronDown, ChevronUp, PlusCircle, XCircle } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { VerdictDisplay } from '../types';
 
 interface VerdictCardProps {
   verdict: VerdictDisplay;
-  onAccept: () => void;
+  offerPay: number | null;
+  logged: boolean;
+  onLog: () => void;
 }
 
 const TONE_STYLES: Record<VerdictDisplay['tone'], string> = {
@@ -30,7 +32,7 @@ const ROW_VALUE_COLOR: Record<'good' | 'warn' | 'bad' | 'total', string> = {
   total: 'text-zinc-100 font-bold',
 };
 
-export function VerdictCard({ verdict, onAccept }: VerdictCardProps) {
+export function VerdictCard({ verdict, offerPay, logged, onLog }: VerdictCardProps) {
   const [showBreakdown, setShowBreakdown] = useState(false);
 
   // Auto-collapse when returning to idle or starting a new route check
@@ -39,6 +41,8 @@ export function VerdictCard({ verdict, onAccept }: VerdictCardProps) {
       setShowBreakdown(false);
     }
   }, [verdict.breakdown]);
+
+  const paySuffix = offerPay !== null ? ` (+£${offerPay.toFixed(2)})` : '';
 
   return (
     <section
@@ -151,23 +155,35 @@ export function VerdictCard({ verdict, onAccept }: VerdictCardProps) {
         </div>
       )}
 
-      {verdict.showAccept && (
-        <a
-          href={verdict.acceptUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          onClick={onAccept}
-          className={`mt-3 w-full min-h-[52px] px-4 py-3 rounded-xl font-extrabold text-sm flex items-center justify-center gap-2 active:scale-[0.98] transition-transform ${
-            verdict.tone === 'take'
-              ? 'bg-[#22c55e] text-[#041d0e]'
-              : verdict.tone === 'borderline'
-                ? 'bg-[#f59e0b] text-[#241402]'
-                : 'bg-[#1f1618] border border-[#ef4444]/40 text-red-200 font-bold'
+      {verdict.canLog && (
+        <button
+          type="button"
+          onClick={onLog}
+          disabled={logged}
+          className={`mt-3 w-full min-h-[50px] px-4 py-3 rounded-xl font-extrabold text-sm flex items-center justify-center gap-2 transition-colors ${
+            logged
+              ? 'bg-[#0f1f16] border border-[#22c55e]/70 text-emerald-200 cursor-default'
+              : verdict.tone === 'take'
+                ? 'bg-[#22c55e] text-[#041d0e] cursor-pointer active:scale-[0.98]'
+                : verdict.tone === 'borderline'
+                  ? 'bg-[#f59e0b] text-[#241402] cursor-pointer active:scale-[0.98]'
+                  : 'bg-[#1f1618] border border-[#ef4444]/40 text-red-200 font-bold cursor-pointer active:scale-[0.98]'
           }`}
         >
-          <Navigation className="w-4 h-4 shrink-0" />
-          <span>{verdict.tone === 'skip' ? 'Accept anyway' : 'Accept & map to shop'}</span>
-        </a>
+          {logged ? (
+            <>
+              <Check className="w-4 h-4 text-[#22c55e] shrink-0" />
+              <span className="tabular-nums">Logged{paySuffix}</span>
+            </>
+          ) : (
+            <>
+              <PlusCircle className="w-4 h-4 shrink-0" />
+              <span className="tabular-nums">
+                {verdict.tone === 'skip' ? `Log anyway${paySuffix}` : `Log job${paySuffix}`}
+              </span>
+            </>
+          )}
+        </button>
       )}
     </section>
   );

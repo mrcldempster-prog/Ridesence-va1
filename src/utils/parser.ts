@@ -1,4 +1,4 @@
-import { DEFAULT_VENDOR, HUBS, VENDORS, bikeMapUrl } from '../data/lowestoft';
+import { DEFAULT_VENDOR, HUBS, VENDORS } from '../data/lowestoft';
 import type { DatasetEntry, HubKey, LatLon, OfferSnapshot, PeakOverride, ReturnMode, RideSettings, Vendor, VerdictDisplay } from '../types';
 import { geocodeLowestoft, getCyclingMiles, straightMiles } from './routing';
 
@@ -66,8 +66,33 @@ export interface ParsedOfferInput {
   workText: string;
 }
 
+/**
+ * Fixes Android Chrome en-GB speech quirks where e.g. "£5.30" is transcribed as
+ * "50030", "500 30", "530", or "£12.50" as "1250" / "120050".
+ */
+function normalizeSpokenPay(value: number): number {
+  if (!Number.isFinite(value) || value < 100) return value;
+  const intStr = String(Math.round(value));
+  // e.g. 50030 -> 5.30, 120050 -> 12.50
+  const hundredZeroMatch = intStr.match(/^([1-9]\d?)00(\d{2})$/);
+  if (hundredZeroMatch) {
+    return parseFloat(`${hundredZeroMatch[1]}.${hundredZeroMatch[2]}`);
+  }
+  // e.g. 530 -> 5.30, 500 -> 5.00, 1250 -> 12.50
+  if (intStr.length === 3 || intStr.length === 4) {
+    return +(value / 100).toFixed(2);
+  }
+  return value;
+}
+
 export function parseOfferTranscript(rawText: string): ParsedOfferInput {
-  const text = wordsToNumbers(rawText);
+  let text = wordsToNumbers(rawText);
+  // Speech engines sometimes turn "£5.30" / "five pound thirty" into "5 hundred 30" or "500 30" or "5 00 30"
+  text = text
+    .replace(/\b(\d{1,2})\s+hundred\s+(?:and\s+)?(\d{1,2})\b/g, (_, p: string, c: string) => `${p}.${c.padStart(2, '0')}`)
+    .replace(/\b([1-9]\d?)\s*00\s+(\d{2})\b/g, '$1.$2')
+    .replace(/\b([1-9]\d?)00(\d{2})\b/g, '$1.$2');
+
   let spokenMiles: number | null = null;
   let workText = text;
 
@@ -89,7 +114,7 @@ export function parseOfferTranscript(rawText: string): ParsedOfferInput {
       const pence = explicitPay[2].length === 1 ? `0${explicitPay[2]}` : explicitPay[2];
       pay = parseFloat(`${explicitPay[1]}.${pence}`);
     } else {
-      pay = parseFloat(explicitPay[1]);
+      pay = normalizeSpokenPay(parseFloat(explicitPay[1]));
     }
     workText = workText.replace(explicitPay[0], ' ').replace(/\s+/g, ' ').trim();
   }
@@ -116,6 +141,7 @@ export function parseOfferTranscript(rawText: string): ParsedOfferInput {
       const pm =
         payText.match(/(\d{1,2})\s+(\d{2})\b/) ||
         payText.match(/(\d+\.\d{1,2})/) ||
+        payText.match(/\b(\d{3,4})\b(?!\s*(?:miles?|mi\b|mins?|minutes?))/) ||
         payText.match(/\b(\d{1,2})\b/);
 
       if (pm) {
@@ -123,13 +149,13 @@ export function parseOfferTranscript(rawText: string): ParsedOfferInput {
           const pence = pm[2].length === 1 ? `0${pm[2]}` : pm[2];
           pay = parseFloat(`${pm[1]}.${pence}`);
         } else {
-          pay = parseFloat(pm[1]);
+          pay = normalizeSpokenPay(parseFloat(pm[1]));
         }
       }
     }
   }
 
-  // Handle trailing pay spoken after the street without a £ sign (e.g. "McDonald's to Yarmouth Road 5.80" or "for 10")
+  // Handle trailing pay spoken after the street without a £ sign (e.g. "McDonald's to Yarmouth Road 5.80", "530", or "for 10")
   if (pay === null && dropQuery) {
     const trailingFor = dropQuery.match(/^(.*?)\s+for\s+(0[1-9]|[1-9]\d)$/i);
     if (trailingFor && trailingFor[1].trim().length >= 2) {
@@ -138,12 +164,13 @@ export function parseOfferTranscript(rawText: string): ParsedOfferInput {
     } else {
       const trailingPay =
         dropQuery.match(/^(.*?)\s+(\d{1,2})\s+(\d{2})$/) ||
-        dropQuery.match(/^(.*?)\s+(\d{1,2}\.\d{1,2})$/);
+        dropQuery.match(/^(.*?)\s+(\d{1,2}\.\d{1,2})$/) ||
+        dropQuery.match(/^(.*?)\s+(\d{3,4})$/);
       if (trailingPay && trailingPay[1].trim().length >= 2) {
         if (trailingPay[3] !== undefined) {
           pay = parseFloat(`${trailingPay[2]}.${trailingPay[3]}`);
         } else {
-          pay = parseFloat(trailingPay[2]);
+          pay = normalizeSpokenPay(parseFloat(trailingPay[2]));
         }
         dropQuery = trailingPay[1].trim();
       }
@@ -163,27 +190,40 @@ export function speakText(text: string): void {
 }
 
 export function resolveVendor(workText: string, fromPos: LatLon | null): Vendor {
-  // Specific branch matches first
-  const genericMcd =
-    !workText.includes('leisure') &&
-    !workText.includes('arbor') &&
-    !workText.includes('pakefield') &&
-    !workText.includes('town') &&
-    !workText.includes('london') &&
-    !workText.includes('kirkley') &&
-    /\b(mcdonalds|mcdonald|maccies|maccy)\b/.test(workText);
+  const isMcd = /\b(mcdonalds|mcdonald|maccies|maccy|mac\s*donalds?)\b/.test(workText);
+  if (isMcd) {
+    const byName = (name: string) => VENDORS.find((v) => v.name === name);
+    // Match explicit branch keywords in any order, tolerating filler words & speech typos
+    if (/leisure/.test(workText)) {
+      const v = byName("McDonald's Leisure Way");
+      if (v) return v;
+    }
+    if (/arbor|pakefield|bloodmoor/.test(workText)) {
+      const v = byName("McDonald's Arbor Lane");
+      if (v) return v;
+    }
+    if (/kirkley|kirkly|kirk\s*lee|\brise\b|horn\s*hill|asda/.test(workText)) {
+      const v = byName("McDonald's Kirkley Rise");
+      if (v) return v;
+    }
+    // London Road North permanently closed in 2021 — replaced by Kirkley Rise
+    if (/town|london/.test(workText)) {
+      const v = byName("McDonald's Kirkley Rise");
+      if (v) return v;
+    }
 
-  if (genericMcd && fromPos) {
-    const branches = VENDORS.filter(
-      (v) => v.name.startsWith("McDonald's ") && v.lat !== null && v.lon !== null
-    );
-    if (branches.length) {
-      return branches.reduce((best, cur) =>
-        straightMiles(fromPos.lat, fromPos.lon, cur.lat!, cur.lon!) <
-        straightMiles(fromPos.lat, fromPos.lon, best.lat!, best.lon!)
-          ? cur
-          : best
+    if (fromPos) {
+      const branches = VENDORS.filter(
+        (v) => v.name.startsWith("McDonald's ") && v.lat !== null && v.lon !== null
       );
+      if (branches.length) {
+        return branches.reduce((best, cur) =>
+          straightMiles(fromPos.lat, fromPos.lon, cur.lat!, cur.lon!) <
+          straightMiles(fromPos.lat, fromPos.lon, best.lat!, best.lon!)
+            ? cur
+            : best
+        );
+      }
     }
   }
 
@@ -272,8 +312,7 @@ export async function evaluateOffer(params: {
         milesText: '—',
         timeText: '—',
         endZoneText: '—',
-        showAccept: false,
-        acceptUrl: '#',
+        canLog: false,
       },
       offer: null,
       spoken: 'Need pay and either street or miles.',
@@ -316,8 +355,7 @@ export async function evaluateOffer(params: {
         milesText: '—',
         timeText: '—',
         endZoneText: '—',
-        showAccept: false,
-        acceptUrl: '#',
+        canLog: false,
       },
       offer: null,
       spoken: 'Street not found. Say miles as well.',
@@ -404,7 +442,6 @@ export async function evaluateOffer(params: {
   const offer: OfferSnapshot = {
     vendorName: vendor.name,
     pay: parsed.pay,
-    mapDest: vendor.mapDest,
     approachMiles,
     offerMiles,
     deadhead,
@@ -454,8 +491,7 @@ export async function evaluateOffer(params: {
       milesText: `${routeSourceTag} · ${approachMiles} + ${offerMiles} + ${deadhead} mi`,
       timeText: `${totalMins} mins`,
       endZoneText,
-      showAccept: true,
-      acceptUrl: bikeMapUrl(vendor.mapDest),
+      canLog: true,
       warning,
       breakdown: [
         { label: 'Offer pay', value: `£${parsed.pay.toFixed(2)}` },
@@ -481,25 +517,6 @@ export async function evaluateOffer(params: {
     },
     offer,
     spoken,
-  };
-}
-
-export interface RepositionAdvice {
-  action: 'stay' | 'move';
-  hubName: string;
-  miles: number;
-  mapUrl: string;
-}
-
-export function getRepositionAdvice(pos: LatLon): RepositionAdvice {
-  const key = getNearestHubKey(pos);
-  const hub = HUBS[key];
-  const miles = +straightMiles(pos.lat, pos.lon, hub.lat, hub.lon).toFixed(2);
-  return {
-    action: miles <= 0.75 ? 'stay' : 'move',
-    hubName: hub.name,
-    miles,
-    mapUrl: bikeMapUrl(`${hub.lat},${hub.lon}`),
   };
 }
 

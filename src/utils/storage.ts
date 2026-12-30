@@ -1,5 +1,5 @@
 import { DEFAULT_SETTINGS } from '../data/lowestoft';
-import type { ActiveJob, DatasetEntry, HubKey, RideSettings, ShiftStats } from '../types';
+import type { DatasetEntry, HubKey, RideSettings, ShiftStats } from '../types';
 
 function readJson<T>(key: string, fallback: T): T {
   try {
@@ -31,19 +31,6 @@ export function loadShift(): ShiftStats {
 export function saveShift(shift: ShiftStats): void {
   try {
     localStorage.setItem('rs_shift', JSON.stringify(shift));
-  } catch {
-    // Ignore
-  }
-}
-
-export function loadActiveJob(): ActiveJob | null {
-  return readJson<ActiveJob | null>('rs_active', null);
-}
-
-export function saveActiveJob(job: ActiveJob | null): void {
-  try {
-    if (job) localStorage.setItem('rs_active', JSON.stringify(job));
-    else localStorage.removeItem('rs_active');
   } catch {
     // Ignore
   }

@@ -1,25 +1,20 @@
 import {
   LocateFixed,
   Lock,
-  MapPin,
   Mic,
   MicOff,
-  Navigation,
   RotateCcw,
   SlidersHorizontal,
   Sun,
-  X,
   Zap,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActiveJobPanel } from './components/ActiveJobPanel';
 import { DatasetPanel } from './components/DatasetPanel';
 import { OfflineBanner, PWAUpdateBanner } from './components/PWAInstallButton';
 import { SettingsPanel } from './components/SettingsPanel';
 import { VerdictCard } from './components/VerdictCard';
-import { HUBS, LOCAL_STREETS } from './data/lowestoft';
+import { HUBS } from './data/lowestoft';
 import type {
-  ActiveJob,
   DatasetEntry,
   HubKey,
   LatLon,
@@ -28,30 +23,25 @@ import type {
   ReturnMode,
   RideSettings,
   ShiftStats,
-  SpeechTarget,
   VerdictDisplay,
 } from './types';
 import {
   evaluateOffer,
   formatLocalDate,
   getNearestHubKey,
-  getRepositionAdvice,
   isPeakTime,
   isScheduledPeakWindow,
   parseOfferTranscript,
   speakText,
-  type RepositionAdvice,
 } from './utils/parser';
 import { runApiDiagnostics } from './utils/routing';
 import {
-  loadActiveJob,
   loadDataset,
   loadGpsWanted,
   loadHub,
   loadSettings,
   loadShift,
   mergeDatasets,
-  saveActiveJob,
   saveDataset,
   saveGpsWanted,
   saveHub,
@@ -104,7 +94,6 @@ export default function App() {
   const [settings, setSettings] = useState<RideSettings>(() => loadSettings());
   const [dataset, setDataset] = useState<DatasetEntry[]>(() => loadDataset());
   const [shiftStats, setShiftStats] = useState<ShiftStats>(() => loadShift());
-  const [activeJob, setActiveJob] = useState<ActiveJob | null>(() => loadActiveJob());
   const [selectedHub, setSelectedHub] = useState<HubKey>(() => loadHub());
   const [gpsWanted, setGpsWanted] = useState<boolean>(() => loadGpsWanted());
   const [gpsStatus, setGpsStatus] = useState<'off' | 'locating' | 'on' | 'denied'>(() =>
@@ -116,18 +105,17 @@ export default function App() {
   const [returnMode, setReturnMode] = useState<ReturnMode>('auto');
   const [nowTs, setNowTs] = useState<number>(() => Date.now());
   const [lastOffer, setLastOffer] = useState<OfferSnapshot | null>(null);
+  const [lastOfferLogged, setLastOfferLogged] = useState<boolean>(false);
   const [transcript, setTranscript] = useState<string>('');
   const [listening, setListening] = useState<boolean>(false);
-  const [activeSpeechTarget, setActiveSpeechTarget] = useState<SpeechTarget>('offer');
   const [manualText, setManualText] = useState<string>(
-    "5.30 McDonald's Kirkley Rise to Cambridge Road"
+    "5.30 McDonald's Kirkley to Cambridge Road"
   );
   const [diagText, setDiagText] = useState<string | null>(null);
   const [diagLoading, setDiagLoading] = useState<boolean>(false);
   const [showAdvancedSettings, setShowAdvancedSettings] = useState<boolean>(false);
   const [wakeLockOn, setWakeLockOn] = useState<boolean>(false);
   const [confirmReset, setConfirmReset] = useState<boolean>(false);
-  const [repositionAdvice, setRepositionAdvice] = useState<RepositionAdvice | null>(null);
 
   const [verdict, setVerdict] = useState<VerdictDisplay>(() => {
     const initial = loadSettings();
@@ -135,14 +123,12 @@ export default function App() {
       tone: 'idle',
       label: 'READY',
       rate: `£${(isPeakTime('auto') ? initial.peakHourly : initial.offPeakHourly).toFixed(2)}+`,
-      reason:
-        'GPS stays remembered & your ride to the shop always counts cleanly in total time.',
+      reason: 'Speak pay, shop, and street for an instant true £/hr check.',
       payText: '—',
       milesText: '—',
       timeText: '—',
       endZoneText: '—',
-      showAccept: false,
-      acceptUrl: '#',
+      canLog: false,
     };
   });
 
@@ -151,7 +137,6 @@ export default function App() {
   const wakeLockRef = useRef<WakeLockSentinelLike | null>(null);
   const wakeWantedRef = useRef<boolean>(false);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
-  const speechTargetRef = useRef<SpeechTarget>('offer');
   const userGpsRef = useRef<LatLon | null>(userGPS);
   const selectedHubRef = useRef<HubKey>(selectedHub);
   const gpsWantedRef = useRef<boolean>(gpsWanted);
@@ -160,7 +145,6 @@ export default function App() {
   const returnModeRef = useRef<ReturnMode>(returnMode);
   const peakOverrideRef = useRef<PeakOverride>(peakOverride);
   const settingsRef = useRef<RideSettings>(settings);
-  const activeJobRef = useRef<ActiveJob | null>(activeJob);
   const datasetRef = useRef<DatasetEntry[]>(dataset);
 
   userGpsRef.current = userGPS;
@@ -170,19 +154,16 @@ export default function App() {
   returnModeRef.current = returnMode;
   peakOverrideRef.current = peakOverride;
   settingsRef.current = settings;
-  activeJobRef.current = activeJob;
   datasetRef.current = dataset;
 
   const currentNow = new Date(nowTs);
   const peakLocked = isScheduledPeakWindow(currentNow);
   const isPeak = isPeakTime(peakOverride, currentNow);
 
-  // Tick every 1s during an active job, every 15s when idle to save phone battery
   useEffect(() => {
-    const ms = activeJob ? 1000 : 15000;
-    const id = window.setInterval(() => setNowTs(Date.now()), ms);
+    const id = window.setInterval(() => setNowTs(Date.now()), 15000);
     return () => window.clearInterval(id);
-  }, [activeJob]);
+  }, []);
 
   // Clear any manual override whenever entering a scheduled peak window (12:00–14:00, 17:00–19:30)
   useEffect(() => {
@@ -197,7 +178,6 @@ export default function App() {
     return () => window.clearTimeout(id);
   }, [confirmReset]);
 
-  // Re-acquire screen wake lock when returning from Google Maps
   const acquireWakeLock = useCallback(async (): Promise<boolean> => {
     const nav = navigator as unknown as {
       wakeLock?: { request: (type: 'screen') => Promise<WakeLockSentinelLike> };
@@ -281,7 +261,6 @@ export default function App() {
         }
       },
       (err) => {
-        // Only permission denied (code 1) truly disables GPS; keep last good fix on indoor timeouts
         if (err && err.code === 1) {
           setGpsStatus('denied');
         } else if (!userGpsRef.current) {
@@ -350,7 +329,11 @@ export default function App() {
     saveHub(hub);
     if (gpsWanted) {
       setHubOverridden(true);
-      setTranscript(hub === 'none' ? 'Approach set to 0 mi (manual override).' : `Start area locked to ${HUBS[hub].name}.`);
+      setTranscript(
+        hub === 'none'
+          ? 'Approach set to 0 mi (manual override).'
+          : `Start area locked to ${HUBS[hub].name}.`
+      );
     }
   };
 
@@ -373,20 +356,8 @@ export default function App() {
 
   const handleVoiceInput = useCallback(
     async (rawText: string) => {
-      if (speechTargetRef.current === 'customer') {
-        const currentJob = activeJobRef.current;
-        if (currentJob) {
-          const updated: ActiveJob = { ...currentJob, custAddr: rawText };
-          setActiveJob(updated);
-          saveActiveJob(updated);
-        }
-        setTranscript(`Customer address: "${rawText}"`);
-        speakText(`Map ready for ${rawText}.`);
-        return;
-      }
-
       setTranscript(`Heard: "${rawText}"`);
-      setRepositionAdvice(null);
+      setLastOfferLogged(false);
       const parsed = parseOfferTranscript(rawText);
       const currentSettings = settingsRef.current;
 
@@ -400,8 +371,7 @@ export default function App() {
           milesText: '—',
           timeText: '—',
           endZoneText: '—',
-          showAccept: false,
-          acceptUrl: '#',
+          canLog: false,
         });
         setLastOffer(null);
         speakText('Need pay and either street or miles.');
@@ -411,8 +381,8 @@ export default function App() {
       setVerdict((prev) => ({
         ...prev,
         tone: 'routing',
-        label: 'ROUTING...',
-        showAccept: false,
+        label: 'CHECKING...',
+        canLog: false,
       }));
 
       let pos = hubOverriddenRef.current ? null : userGpsRef.current;
@@ -445,7 +415,6 @@ export default function App() {
     [getOneShotGPS]
   );
 
-  // Initialize SpeechRecognition once
   useEffect(() => {
     const SpeechCtor = getSpeechConstructor();
     if (!SpeechCtor) return;
@@ -455,19 +424,12 @@ export default function App() {
     rec.interimResults = false;
     rec.maxAlternatives = 1;
 
-    rec.onstart = () => {
-      setListening(true);
-      setActiveSpeechTarget(speechTargetRef.current);
-    };
-    rec.onend = () => {
-      setListening(false);
-    };
+    rec.onstart = () => setListening(true);
+    rec.onend = () => setListening(false);
     rec.onerror = (e) => {
       setListening(false);
       if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
-        setTranscript(
-          'Microphone blocked. Allow mic permission in Chrome or use the quick shop box below.'
-        );
+        setTranscript('Microphone blocked. Allow mic permission in Chrome or type it in Settings.');
       } else {
         setTranscript(`Mic error: ${e.error}`);
       }
@@ -489,9 +451,7 @@ export default function App() {
     };
   }, [handleVoiceInput]);
 
-  const startMic = (target: SpeechTarget) => {
-    speechTargetRef.current = target;
-    setActiveSpeechTarget(target);
+  const startMic = () => {
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
     }
@@ -514,65 +474,22 @@ export default function App() {
   };
 
   const handleRunManualTest = () => {
-    speechTargetRef.current = 'offer';
-    setActiveSpeechTarget('offer');
     verdictRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     void handleVoiceInput(manualText);
   };
 
-  const handleAcceptOffer = () => {
-    if (!lastOffer) return;
-    const now = Date.now();
-    const job: ActiveJob = {
-      ...lastOffer,
-      startedAt: now,
-      pickedUpAt: null,
-      custAddr: lastOffer.dropLabel || '',
-    };
-    setActiveJob(job);
-    saveActiveJob(job);
-    setRepositionAdvice(null);
-    if (!shiftStats.start) {
-      const updatedShift: ShiftStats = { ...shiftStats, start: now };
-      setShiftStats(updatedShift);
-      saveShift(updatedShift);
-    }
-    setNowTs(now);
-  };
-
-  const handleGotFood = () => {
-    if (!activeJob) return;
-    const updated: ActiveJob = { ...activeJob, pickedUpAt: Date.now() };
-    setActiveJob(updated);
-    saveActiveJob(updated);
-    speakText('Food collected.');
-  };
-
-  const handleCustAddrChange = (value: string) => {
-    if (!activeJob) return;
-    const updated: ActiveJob = { ...activeJob, custAddr: value };
-    setActiveJob(updated);
-    saveActiveJob(updated);
-  };
-
-  const handleDelivered = () => {
-    if (!activeJob) return;
+  const handleLogOffer = () => {
+    if (!lastOffer || lastOfferLogged) return;
     const now = new Date();
     const nowMs = now.getTime();
     const startTs = shiftStats.start || nowMs;
     const updatedShift: ShiftStats = {
-      earned: shiftStats.earned + activeJob.pay,
+      earned: +(shiftStats.earned + lastOffer.pay).toFixed(2),
       jobs: shiftStats.jobs + 1,
       start: startTs,
     };
     setShiftStats(updatedShift);
     saveShift(updatedShift);
-
-    const actualTotalMins = Math.max(1, Math.round((nowMs - activeJob.startedAt) / 60000));
-    const actualShopMins = activeJob.pickedUpAt
-      ? Math.max(1, Math.round((activeJob.pickedUpAt - activeJob.startedAt) / 60000))
-      : null;
-    const actualHourly = +((activeJob.pay / actualTotalMins) * 60).toFixed(2);
 
     const entry: DatasetEntry = {
       id: nowMs,
@@ -582,65 +499,27 @@ export default function App() {
       month: now.toLocaleString('en-GB', { month: 'short' }),
       day: now.toLocaleString('en-GB', { weekday: 'short' }),
       hour: now.getHours(),
-      peak: activeJob.isPeak ? 'Peak' : 'Off-Peak',
-      vendor: activeJob.vendorName,
-      pay: +activeJob.pay.toFixed(2),
-      approachMi: activeJob.approachMiles,
-      offerMi: activeJob.offerMiles,
-      returnMi: activeJob.deadhead,
-      totalMi: +(activeJob.approachMiles + activeJob.offerMiles + activeJob.deadhead).toFixed(2),
-      estMins: activeJob.estMins,
-      actualShopMins,
-      actualTotalMins,
-      estHourly: +activeJob.estHourly.toFixed(2),
-      actualHourly,
-      customerArea: (activeJob.custAddr || '').trim(),
+      peak: lastOffer.isPeak ? 'Peak' : 'Off-Peak',
+      vendor: lastOffer.vendorName,
+      pay: +lastOffer.pay.toFixed(2),
+      approachMi: lastOffer.approachMiles,
+      offerMi: lastOffer.offerMiles,
+      returnMi: lastOffer.deadhead,
+      totalMi: +(lastOffer.approachMiles + lastOffer.offerMiles + lastOffer.deadhead).toFixed(2),
+      estMins: lastOffer.estMins,
+      actualShopMins: null,
+      actualTotalMins: lastOffer.estMins,
+      estHourly: +lastOffer.estHourly.toFixed(2),
+      actualHourly: +lastOffer.estHourly.toFixed(2),
+      customerArea: (lastOffer.dropLabel || '').trim(),
     };
 
     const nextDataset = [entry, ...dataset];
     setDataset(nextDataset);
     saveDataset(nextDataset);
-
-    // Check finishing position (live GPS preferred, else match local street name) for hub guidance
-    let finishPos: LatLon | null = !hubOverriddenRef.current ? userGpsRef.current : null;
-    if (!finishPos) {
-      const areaKey = `${activeJob.custAddr || ''} ${activeJob.dropLabel || ''}`
-        .toLowerCase()
-        .replace(/['’]/g, '')
-        .trim();
-      for (const [k, pt] of Object.entries(LOCAL_STREETS)) {
-        if (areaKey.includes(k)) {
-          finishPos = pt;
-          break;
-        }
-      }
-    }
-
-    const advice = finishPos ? getRepositionAdvice(finishPos) : null;
-    setRepositionAdvice(advice);
-    if (advice) {
-      const moveSpeech =
-        advice.action === 'stay'
-          ? `Stay near ${advice.hubName}.`
-          : `Head back to ${advice.hubName}, about ${advice.miles.toFixed(1)} miles.`;
-      speakText(`Delivered and logged. Real rate ${actualHourly.toFixed(2)} an hour. ${moveSpeech}`);
-    } else {
-      speakText(`Delivered and logged. Real rate ${actualHourly.toFixed(2)} an hour.`);
-    }
-
-    setActiveJob(null);
-    saveActiveJob(null);
+    setLastOfferLogged(true);
     setNowTs(nowMs);
-  };
-
-  const handleCancelJob = () => {
-    setActiveJob(null);
-    saveActiveJob(null);
-    if (shiftStats.jobs === 0 && shiftStats.start !== null) {
-      const empty: ShiftStats = { earned: 0, jobs: 0, start: null };
-      setShiftStats(empty);
-      saveShift(empty);
-    }
+    speakText(`Logged ${lastOffer.pay.toFixed(2)}.`);
   };
 
   const handleResetShift = () => {
@@ -660,7 +539,6 @@ export default function App() {
     setDataset(rest);
     saveDataset(rest);
 
-    // Reverse shift totals if the removed ride belongs to the active shift
     if (shiftStats.start && removed.id >= shiftStats.start) {
       const nextShift: ShiftStats = {
         earned: Math.max(0, +(shiftStats.earned - removed.pay).toFixed(2)),
@@ -770,7 +648,7 @@ export default function App() {
             <Zap className="w-4 h-4 text-[#22c55e] shrink-0" />
             <span>RideSense</span>
             <span className="font-mono text-[11px] sm:text-xs font-bold text-[#22c55e] tracking-normal ml-0.5">
-              v2.13
+              v3.1
             </span>
           </div>
 
@@ -834,72 +712,13 @@ export default function App() {
 
         <main className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-start">
           <div className="lg:col-span-7 flex flex-col gap-3">
-            {activeJob && (
-              <ActiveJobPanel
-                job={activeJob}
-                nowTs={nowTs}
-                onGotFood={handleGotFood}
-                onSpeakCustomer={() => startMic('customer')}
-                onCustAddrChange={handleCustAddrChange}
-                onDelivered={handleDelivered}
-                onCancel={handleCancelJob}
-              />
-            )}
-
-            {repositionAdvice && (
-              <section
-                className={`rounded-2xl border-2 px-4 py-3 flex items-center justify-between gap-3 ${
-                  repositionAdvice.action === 'stay'
-                    ? 'border-[#22c55e] bg-[#0f1f16]'
-                    : 'border-[#f59e0b] bg-[#211a0d]'
-                }`}
-              >
-                <div className="min-w-0">
-                  <div
-                    className={`text-sm font-extrabold flex items-center gap-1.5 ${
-                      repositionAdvice.action === 'stay' ? 'text-[#22c55e]' : 'text-[#f59e0b]'
-                    }`}
-                  >
-                    <MapPin className="w-4 h-4 shrink-0" />
-                    <span className="truncate">
-                      {repositionAdvice.action === 'stay'
-                        ? `Stay near ${repositionAdvice.hubName}`
-                        : `Head to ${repositionAdvice.hubName}`}
-                    </span>
-                  </div>
-                  <div className="text-xs text-zinc-300 mt-0.5 tabular-nums">
-                    {repositionAdvice.action === 'stay'
-                      ? `In hub zone (${repositionAdvice.miles.toFixed(2)} mi away)`
-                      : `~${repositionAdvice.miles.toFixed(2)} mi back to nearest busy zone`}
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-1.5 shrink-0">
-                  {repositionAdvice.action === 'move' && (
-                    <a
-                      href={repositionAdvice.mapUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="min-h-[40px] px-3 rounded-xl bg-[#f59e0b] text-[#241402] text-xs font-extrabold flex items-center gap-1 whitespace-nowrap"
-                    >
-                      <Navigation className="w-3.5 h-3.5 shrink-0" />
-                      <span>Map</span>
-                    </a>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setRepositionAdvice(null)}
-                    aria-label="Dismiss hub tip"
-                    className="min-w-[40px] min-h-[40px] rounded-xl bg-[#14161a] border border-[#2c3038] text-zinc-300 flex items-center justify-center cursor-pointer hover:text-zinc-50"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-              </section>
-            )}
-
             <div ref={verdictRef} className="scroll-mt-3">
-              <VerdictCard verdict={displayVerdict} onAccept={handleAcceptOffer} />
+              <VerdictCard
+                verdict={displayVerdict}
+                offerPay={lastOffer ? lastOffer.pay : null}
+                logged={lastOfferLogged}
+                onLog={handleLogOffer}
+              />
             </div>
 
             <div className="flex flex-col gap-2">
@@ -911,16 +730,14 @@ export default function App() {
                 }`}
               >
                 {listening
-                  ? activeSpeechTarget === 'customer'
-                    ? 'Listening: say customer street or postcode'
-                    : 'Listening: pay · shop · "to street"'
-                  : 'Speak: Pay (£) · Shop · "to street"'}
+                  ? 'Listening: pay · shop · "to street"'
+                  : 'Speak: Pay (£) · Shop · "to street" (or miles)'}
               </div>
 
               <button
                 type="button"
-                onClick={() => startMic('offer')}
-                className={`w-full min-h-[88px] rounded-2xl px-4 py-4 font-extrabold text-lg flex flex-col items-center justify-center gap-1 cursor-pointer active:scale-[0.99] transition-all ${
+                onClick={startMic}
+                className={`w-full min-h-[96px] rounded-2xl px-4 py-4 font-extrabold text-lg flex flex-col items-center justify-center gap-1 cursor-pointer active:scale-[0.99] transition-all ${
                   listening
                     ? 'bg-[#ef4444] text-white'
                     : 'bg-[#22c55e] text-[#041d0e]'
